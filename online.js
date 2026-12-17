@@ -16,7 +16,7 @@
     });
     return o;
   })();
-  var BROKERS = QS.broker ? QS.broker.split(',') : [
+  var BROKERS = QS.broker ? QS.broker.split(',') : root.TN_BROKERS || [
     'wss://broker.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
     'wss://test.mosquitto.org:8081/mqtt'

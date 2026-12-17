@@ -8,10 +8,16 @@
   var ON_HTTP = /^https?:$/.test(location.protocol);
   var QS = parseQuery(location.search);
   var HOST_TOKEN = QS.host || '';
-  var IS_HOST = ON_HTTP && !!HOST_TOKEN;
-  // 웹판(GitHub Pages 등): 공개 중계로 인터넷 너머 방을 연다. 앱·같은 와이파이 방식은 그대로.
-  var WEB = ON_HTTP && !IN_APP && !!window.TNOnline && (location.protocol === 'https:' || QS.web === '1');
   var HASH = parseQuery(location.hash.replace(/^#/, ''));
+  // 웹판이 올라가 있는 주소: 앱에서 연 인터넷 방의 초대 링크도 여기로 보낸다.
+  var PAGES_URL = 'https://kjaewonu0-a11y.github.io/hundrednights/';
+  // 앱 안의 인터넷 방: 앱 첫 화면(file://) 그대로, 해시(#net=online&...)로 방장/참가자를 구분한다.
+  var APP_NET = IN_APP && !ON_HTTP && !!window.TNOnline && HASH.net === 'online' &&
+    (HASH.host === '1' || window.TNOnline.isCode(window.TNOnline.cleanCode(HASH.join || '')));
+  var NET = ON_HTTP || APP_NET;   // 방에 연결된 페이지 (앱 첫 화면이 아님)
+  var IS_HOST = (ON_HTTP && !!HOST_TOKEN) || (APP_NET && HASH.host === '1');
+  // 인터넷 방(공개 중계): 웹판(GitHub Pages 등)과 앱 안의 인터넷 방. 같은 와이파이 방식은 그대로.
+  var WEB = !!window.TNOnline && ((ON_HTTP && !IN_APP && (location.protocol === 'https:' || QS.web === '1')) || APP_NET);
   var JOIN_CODE = WEB && !IS_HOST ? validCode(HASH.join) : '';
   var ROOM_CODE = WEB && IS_HOST ? (validCode(HASH.room) || validCode(lsGet('tn.room'))) : '';
   var DATA = decodeData(window.TN_DATA);
@@ -64,16 +70,44 @@
     return window.TNOnline.isCode(c) ? c : '';
   }
   function webUrl(query, hash, forInvite) {
+    if (APP_NET || (IN_APP && !ON_HTTP)) {   // 앱 첫 화면(file://)은 ?쿼리를 못 쓰니 해시에 담는다
+      var h = ['net=online'];
+      if (query === 'host=online') h.push('host=1'); else if (query) h.push(query);
+      if (hash) h.push(hash);
+      return location.pathname + (query || hash ? '#' + h.join('&') : '#home');
+    }
     var q = [];
     if (query) q.push(query);
     ['web', 'broker'].concat(forInvite ? [] : ['slot']).forEach(function (k) { if (QS[k] != null) q.push(k + '=' + encodeURIComponent(QS[k])); });
     return location.pathname + (q.length ? '?' + q.join('&') : '') + (hash ? '#' + hash : '');
   }
-  function inviteUrl() { return location.origin + webUrl('', 'join=' + ROOM_CODE, true); }
+  function inviteUrl() {
+    if (IN_APP || location.protocol === 'file:') return PAGES_URL + '#join=' + ROOM_CODE;
+    return location.origin + webUrl('', 'join=' + ROOM_CODE, true);
+  }
+  // 앱 첫 화면(file://)에서 해시만 바꿔 다시 연다 (해시만 바뀌면 페이지가 새로 뜨지 않으니 reload)
+  function appNav(url) {
+    try { location.replace(url); } catch (e) { /* ignore */ }
+    setTimeout(function () { location.reload(); }, 30);
+  }
+  function webGo(url) { if (IN_APP && !ON_HTTP) appNav(url); else location.href = url; }
   function goWebHome() {
     S.stopped = true;
     if (ws) { ws.__dead = true; try { ws.close(); } catch (e) { /* ignore */ } }
-    location.href = webUrl('', '');
+    webGo(webUrl('', ''));
+  }
+  function netReady() {
+    if (window.crypto && window.crypto.subtle && window.TNOnline) return true;
+    modalAlert('인터넷 방을 쓸 수 없어요', '이 폰의 웹 화면 구성요소가 오래됐어요. Play 스토어에서 "Android System WebView"와 Chrome을 업데이트하거나, 브라우저에서 ' + PAGES_URL + ' 로 열어 주세요.');
+    return false;
+  }
+  function startOnline() {   // 앱에서 인터넷 방 만들기
+    if (!netReady()) return;
+    var saved = lsGet('tn.host') ? validCode(lsGet('tn.room')) : '';
+    var code = saved || window.TNOnline.newCode();
+    lsSet('tn.room', code);
+    if (IN_APP) window.Android.discover(false);
+    appNav(webUrl('host=online', 'room=' + code));
   }
   function copyText(t, okMsg) {
     function ok() { toast(okMsg || '복사했어요'); }
@@ -287,6 +321,12 @@
   };
 
   function joinWithCode(code) {
+    if (IN_APP && !NET) {
+      if (!netReady()) return;
+      window.Android.discover(false);
+      appNav(webUrl('', 'join=' + code));
+      return;
+    }
     JOIN_CODE = code;
     try { history.replaceState(null, '', webUrl('', 'join=' + code)); } catch (e) { /* ignore */ }
     clientBoot();
@@ -328,6 +368,21 @@
   }
 
   function screenHome() {
+    if (IN_APP && !NET) {
+      var mine = lsGet('tn.host') && validCode(lsGet('tn.room'));
+      return '<div class="launch">' +
+        '<div class="launch-top">' + logoSvg() +
+        '<h1 class="title serif">백 개의 밤</h1><div class="tagline">머더미스터리 사건집 · 3~5인 · 약 1시간</div></div>' +
+        '<div class="launch-btns">' +
+        (mine ? '<button class="btn primary big" data-act="host-online">진행 중인 인터넷 방으로 돌아가기</button>' : '') +
+        '<button class="btn ' + (mine ? '' : 'primary ') + 'big" data-act="' + (mine ? 'host-online-new' : 'host-online') + '">인터넷으로 방 만들기</button>' +
+        '<button class="btn big" data-act="host">같은 와이파이로 방 만들기</button>' +
+        '<button class="btn big" data-act="join">방 참가하기</button>' +
+        '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
+        '<p class="launch-foot"><b>인터넷 방</b>: 방 코드나 초대 링크로 앱·브라우저 누구나 들어와요(아이폰 가능).<br>' +
+        '<b>같은 와이파이 방</b>: 한자리에서 인터넷 없이 해요.</p>' +
+        '</div>';
+    }
     return '<div class="launch">' +
       '<div class="launch-top">' + logoSvg() +
       '<h1 class="title serif">백 개의 밤</h1><div class="tagline">머더미스터리 사건집 · 3~5인 · 약 1시간</div></div>' +
@@ -363,7 +418,10 @@
       : S.discovery === 'failed' ? '<div class="muted">자동 찾기를 사용할 수 없어요. 아래에 주소를 입력해 주세요.</div>' : '';
     return '<div class="page">' +
       '<div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>방 참가하기</h2></div>' +
-      '<section class="card"><h3>근처의 방</h3>' + state + (list || '') +
+      (IN_APP ? '<form class="card" data-form="code"><h3>인터넷 방 · 방 코드</h3><p class="muted small">방장에게 받은 6자리 코드를 입력하세요.</p>' +
+        '<input id="rcode" class="code-in" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="예: K7P2QX">' +
+        '<button class="btn primary big" type="submit">참가</button></form>' : '') +
+      '<section class="card"><h3>' + (IN_APP ? '같은 와이파이의 방' : '근처의 방') + '</h3>' + state + (list || '') +
       (IN_APP ? '<button class="btn ghost sm" data-act="rescan">다시 찾기</button>' : '') + '</section>' +
       '<section class="card"><h3>주소로 참가</h3><p class="muted small">방이 안 보이면 방장 화면에 있는 주소를 입력하세요.</p>' +
       '<form class="row" data-form="manual"><input id="addr" inputmode="decimal" autocomplete="off" placeholder="예: 192.168.0.23:8730">' +
@@ -493,11 +551,11 @@
     backoff = Math.min(Math.round(backoff * 1.6), 5000);
   }
   function ensureConnected() {
-    if (S.stopped || IS_HOST || !ON_HTTP || (WEB && !JOIN_CODE)) return;
+    if (S.stopped || IS_HOST || !NET || (WEB && !JOIN_CODE)) return;
     if (!ws || ws.readyState > 1 || ws.__dead) { backoff = 300; connect(); }
   }
   function watchdog() {
-    if (IS_HOST || !ON_HTTP || S.stopped || !ws || ws.readyState !== 1 || (WEB && !JOIN_CODE)) return;
+    if (IS_HOST || !NET || S.stopped || !ws || ws.readyState !== 1 || (WEB && !JOIN_CODE)) return;
     if (Date.now() - lastMsgAt > 15000) {
       ws.__dead = true;
       try { ws.close(); } catch (e) { /* ignore */ }
@@ -747,13 +805,13 @@
     lsDel('tn.host');
     H.ready = false;
     setTimeout(function () {
-      if (IN_APP) { window.Android.stopHost(); window.Android.goHome(); }
-      else if (WEB) {
+      if (WEB) {
         H.closing = true;
         try { H.ws.close(true); } catch (e) { /* ignore */ }
         lsDel('tn.room');
-        setTimeout(function () { location.href = webUrl('', ''); }, 600);
-      } else location.reload();
+        setTimeout(function () { webGo(webUrl('', '')); }, 600);
+      } else if (IN_APP) { window.Android.stopHost(); window.Android.goHome(); }
+      else location.reload();
     }, 400);
   }
   function hostRestart() {
@@ -1057,7 +1115,7 @@
         '<div class="qr">' + qrSvg(inviteUrl()) + '</div>' +
         '<button class="btn primary wide" data-act="invite">초대 링크 보내기</button>' +
         '<button class="btn ghost wide" data-act="copy-code">코드만 복사</button>' +
-        ul(['친구가 **링크를 누르면** 바로 들어와요. 앱 없이 휴대폰 브라우저로 돼요.', '또는 처음 화면 → **방 참가하기**에서 코드를 입력해요.', '방장은 이 화면을 켜 두세요. 링크를 보내러 잠깐 다른 앱에 다녀와도 괜찮아요.'], 'steps') +
+        ul(['친구가 **링크를 누르면** 바로 들어와요. 앱 없이 휴대폰 브라우저로 돼요(아이폰 가능).', '**앱이 있으면** 앱 → **방 참가하기**에서 코드를 입력해요. 브라우저 사이트에서도 같은 코드로 들어와요.', '방장은 이 화면을 켜 두세요. 링크를 보내러 잠깐 다른 앱에 다녀와도 괜찮아요.'], 'steps') +
         '</section>';
     }
     var urls = hostUrls();
@@ -1460,7 +1518,7 @@
       items += '<button class="btn wide danger" data-act="m-close">방 닫기 (모두 종료)</button>';
       if (IN_APP) items += '<button class="btn ghost wide" data-act="m-home">잠시 처음 화면으로</button>';
     } else {
-      if (IN_APP) items += '<button class="btn ghost wide" data-act="m-leave">처음 화면으로 나가기</button>';
+      if (IN_APP && !WEB) items += '<button class="btn ghost wide" data-act="m-leave">처음 화면으로 나가기</button>';
       else items += '<button class="btn ghost wide" data-act="reload">새로고침</button>';
       if (WEB) items += '<button class="btn ghost wide" data-act="m-webleave">처음 화면으로 나가기</button>';
     }
@@ -1480,7 +1538,9 @@
       case 'home':
         if (IN_APP) window.Android.discover(false);
         S.screen = 'home'; render(); break;
-      case 'go-home': if (IN_APP) window.Android.goHome(); else if (WEB) goWebHome(); else location.reload(); break;
+      case 'go-home': if (WEB) goWebHome(); else if (IN_APP) window.Android.goHome(); else location.reload(); break;
+      case 'host-online': startOnline(); break;
+      case 'host-online-new': confirmBox('새 인터넷 방을 만들까요?', '진행 중이던 내 방의 기록은 지워져요.', '새 방', function () { lsDel('tn.host'); lsDel('tn.room'); startOnline(); }, true); break;
       case 'host-new': confirmBox('새 방을 만들까요?', '진행 중이던 내 방의 기록은 지워져요.', '새 방', function () { lsDel('tn.host'); lsDel('tn.room'); startHosting(); }, true); break;
       case 'invite': shareInvite(); break;
       case 'copy-code': copyText(ROOM_CODE, '방 코드를 복사했어요: ' + ROOM_CODE); break;
@@ -1552,7 +1612,7 @@
       case 'm-rules': closeModal(); openModal('<h3>게임 방법</h3>' + rulesHtml() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
       case 'm-joininfo': closeModal(); openModal(joinPanel() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
       case 'm-close': closeModal(); confirmBox('방을 닫을까요?', '모든 사람의 게임이 끝나고, 진행 기록도 지워져요.', '방 닫기', hostCloseRoom, true); break;
-      case 'm-home': closeModal(); confirmBox('처음 화면으로 갈까요?', '방은 열린 채로 있어요. 다시 "방 만들기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.', '이동', function () { hostSaveNow(); window.Android.goHome(); }); break;
+      case 'm-home': closeModal(); confirmBox('처음 화면으로 갈까요?', WEB ? '처음 화면의 "진행 중인 인터넷 방으로 돌아가기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.' : '방은 열린 채로 있어요. 다시 "방 만들기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.', '이동', function () { hostSaveNow(); if (WEB) goWebHome(); else window.Android.goHome(); }); break;
       case 'm-leave': closeModal(); confirmBox('처음 화면으로 나갈까요?', '다시 같은 방에 들어오면 이어서 할 수 있어요.', '나가기', function () { window.Android.goHome(); }); break;
       case 'restart': confirmBox('같은 멤버로 새 게임을 할까요?', '대기실로 돌아가서 사건을 다시 고를 수 있어요.', '새 게임', hostRestart); break;
       default: break;
@@ -1587,7 +1647,7 @@
 
   function onBack() {
     if (modals.length) { closeModal(); return true; }
-    if (!ON_HTTP || (WEB && !IS_HOST && !JOIN_CODE)) {
+    if (!NET || (WEB && !IS_HOST && !JOIN_CODE)) {
       if (S.screen !== 'home') {
         if (IN_APP) window.Android.discover(false);
         S.screen = 'home';
@@ -1623,13 +1683,13 @@
   // ---------------------------------------------------------------- boot
   window.__tnBack = onBack;
   window.__tnResume = function () {
-    if (!ON_HTTP && S.screen === 'join' && IN_APP) window.Android.discover(true);
+    if (!NET && S.screen === 'join' && IN_APP) window.Android.discover(true);
     ensureConnected();
   };
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit, true);
   setInterval(tick, 1000);
-  if (!ON_HTTP || (WEB && !IS_HOST && !JOIN_CODE)) launcherBoot();
+  if (!NET || (WEB && !IS_HOST && !JOIN_CODE)) launcherBoot();
   else if (IS_HOST) hostBoot();
   else clientBoot();
 

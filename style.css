@@ -357,3 +357,5 @@ input::placeholder { color: var(--muted); }
 .room-code b{font-size:34px;letter-spacing:6px;font-family:ui-monospace,Menlo,Consolas,monospace}
 .code-in{text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center}
 .join-card .btn.wide{margin-top:8px}
+
+form.row .btn{white-space:nowrap;flex:none}
