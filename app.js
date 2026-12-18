@@ -11,6 +11,7 @@
   var HASH = parseQuery(location.hash.replace(/^#/, ''));
   // 웹판이 올라가 있는 주소: 앱에서 연 인터넷 방의 초대 링크도 여기로 보낸다.
   var PAGES_URL = 'https://kjaewonu0-a11y.github.io/hundrednights/';
+  var APK_URL = PAGES_URL + 'hundrednights.apk';   // 늘 최신 앱
   // 앱 안의 인터넷 방: 앱 첫 화면(file://) 그대로, 해시(#net=online&...)로 방장/참가자를 구분한다.
   var APP_NET = IN_APP && !ON_HTTP && !!window.TNOnline && HASH.net === 'online' &&
     (HASH.host === '1' || window.TNOnline.isCode(window.TNOnline.cleanCode(HASH.join || '')));
@@ -391,7 +392,8 @@
       (IN_APP || WEB ? '<button class="btn ' + (WEB && lsGet('tn.host') ? '' : 'primary ') + 'big" data-act="' + (WEB && lsGet('tn.host') ? 'host-new' : 'host') + '">방 만들기</button>' : '') +
       '<button class="btn big" data-act="join">방 참가하기</button>' +
       '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
-      (WEB ? '<p class="launch-foot">인터넷으로 함께해요. 방장이 방을 만들고 <b>초대 링크</b>나 <b>방 코드</b>를 보내 주면 돼요.<br>앱 없이 휴대폰 브라우저로 할 수 있어요(아이폰도 가능).</p>'
+      (WEB ? '<p class="launch-foot">인터넷으로 함께해요. 방장이 방을 만들고 <b>초대 링크</b>나 <b>방 코드</b>를 보내 주면 돼요.<br>앱 없이 휴대폰 브라우저로 할 수 있어요(아이폰도 가능).</p>' +
+        (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? '' : '<a class="btn ghost sm app-dl" href="' + APK_URL + '" download>안드로이드 앱 받기 (APK)</a>')
         : '<p class="launch-foot">모두 <b>같은 와이파이</b>나 <b>한 사람의 핫스팟</b>에 연결해 주세요.<br>인터넷은 필요 없어요. 앱이 없는 사람은 방장 화면의 QR로 참가해요.</p>') +
       '</div>';
   }
