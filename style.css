@@ -359,4 +359,33 @@ input::placeholder { color: var(--muted); }
 .join-card .btn.wide{margin-top:8px}
 
 form.row .btn{white-space:nowrap;flex:none}
+
+/* ---- room chat ---- */
+.chat-btn { position: relative; display: inline-flex; align-items: center; }
+.chat-badge { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #e5484d; color: #fff; font: 700 11px/17px system-ui, sans-serif; text-align: center; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.chat-head h3 { margin: 0; }
+.chat-list { height: min(52vh, 460px); overflow-y: auto; padding: 4px 2px 8px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.chat-empty { color: var(--muted); font-size: 14px; line-height: 1.6; text-align: center; margin: auto 8px; }
+.chat-msg { max-width: 82%; align-self: flex-start; }
+.chat-msg.me { align-self: flex-end; text-align: right; }
+.chat-who { font-size: 12px; color: var(--muted); margin: 0 4px 3px; }
+.chat-bub { display: inline-block; text-align: left; padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: var(--card2, rgba(255,255,255,.07)); border: 1px solid var(--line); font-size: 15px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.chat-msg.me .chat-bub { border-radius: 14px 14px 4px 14px; background: var(--accent-soft); border-color: var(--line2); }
+.chat-msg.wh .chat-bub { border-style: dashed; }
+.chat-msg.wh .chat-who { color: var(--accent); }
+.chat-t { font-size: 11px; color: var(--muted); margin: 2px 6px 0; }
+.chat-compose { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.chat-compose select { width: 100%; font: inherit; font-size: 15px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); }
+.chat-row { display: flex; gap: 8px; align-items: flex-end; }
+.chat-row textarea { flex: 1; min-height: 44px; max-height: 120px; resize: none; font: inherit; font-size: 16px; line-height: 1.4; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); }
+.chat-row .btn { flex: none; min-height: 44px; }
+
+/* ---- friends ---- */
+.fcode { font-size: 34px; font-weight: 800; letter-spacing: .08em; text-align: center; margin: 10px 0 6px; color: var(--accent); user-select: all; -webkit-user-select: all; }
+.row2 { display: flex; gap: 10px; }
+.row2 .btn { flex: 1; }
+.fr-code { margin-left: 8px; letter-spacing: .04em; }
+.fr-pick li { min-height: 52px; }
+form[data-form="friend"] input { width: 100%; margin-bottom: 10px; }
 .app-dl{display:table;margin:14px auto 0;text-decoration:none}

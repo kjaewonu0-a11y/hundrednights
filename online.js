@@ -342,6 +342,48 @@
     setTimeout(function () { if (self.onclose) self.onclose({ code: 1000 }); }, 0);
   };
 
+  // ---------------------------------------------------------------- 친구: 친구 코드마다 받은편지함
+  // 친구 코드로 주제 이름과 키를 만든다('friend/' 접두어라 방 코드와 겹치지 않음).
+  // 사람마다 붙는 중계 서버가 다를 수 있어서, 받을 때도 보낼 때도 모든 중계 서버를 쓴다.
+  function friendRoom(code) { return new Room('friend/' + code); }
+  function Inbox(code, cb) {
+    var self = this;
+    this.mqs = []; this.stopped = false; this.seen = {};
+    var room = friendRoom(code);
+    room.ready.then(function () {
+      if (self.stopped) return;
+      var topic = room.base + '/f';
+      BROKERS.forEach(function (u) {
+        var m = new MQ(u);
+        self.mqs.push(m);
+        m.handlers.push(orderedOpener(room, function (t, msg) {
+          if (t !== topic || !msg || !msg.id || self.seen[msg.id]) return;
+          self.seen[msg.id] = 1;
+          try { cb(msg); } catch (e) { if (root.console) console.error(e); }
+        }));
+        m.sub(topic);
+        m.connect().catch(function () { if (!self.stopped) m.revive(); });
+      });
+    });
+  }
+  Inbox.prototype.stop = function () { this.stopped = true; this.mqs.forEach(function (m) { m.close(); }); this.mqs = []; };
+  // 남겨 두기(retain)로 보내면 친구가 몇 분 뒤에 앱을 열어도 받는다. 닿은 중계 서버 수를 돌려준다.
+  function sendFriend(code, msg, retain) {
+    var room = friendRoom(code);
+    return room.ready.then(function () {
+      var topic = room.base + '/f';
+      return Promise.all(BROKERS.map(function (u) {
+        var m = new MQ(u);
+        return m.connect(6000).then(function () {
+          return room.seal(msg).then(function (b) {
+            m.pubRaw(topic, b, !!retain);
+            return new Promise(function (r) { setTimeout(function () { m.close(); r(1); }, 600); });
+          });
+        }, function () { m.close(); return 0; });
+      }));
+    }).then(function (a) { return a.reduce(function (x, y) { return x + y; }, 0); }, function () { return 0; });
+  }
+
   // ---------------------------------------------------------------- 밖으로 내보내는 것
   root.TNOnline = {
     brokers: BROKERS,
@@ -349,6 +391,10 @@
     newCode: function () { var a = new Uint32Array(6), s = ''; crypto.getRandomValues(a); for (var i = 0; i < 6; i++) s += CODE_ABC[a[i] % CODE_ABC.length]; return s; },
     cleanCode: function (s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); },
     isCode: function (s) { return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/.test(s); },
+    newFriendCode: function () { var a = new Uint32Array(8), s = ''; crypto.getRandomValues(a); for (var i = 0; i < 8; i++) s += CODE_ABC[a[i] % CODE_ABC.length]; return s; },
+    isFriendCode: function (s) { return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(s); },
+    inbox: function (code, cb) { return new Inbox(code, cb); },
+    sendFriend: sendFriend,
     hostSocket: function (code) { return new HostSocket(code); },
     clientSocket: function (code, opts) { return new ClientSocket(code, opts); },
     onstate: null,   // 방장 연결 상태 알림('down'/'up')

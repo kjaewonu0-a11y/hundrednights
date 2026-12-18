@@ -379,6 +379,7 @@
         '<button class="btn ' + (mine ? '' : 'primary ') + 'big" data-act="' + (mine ? 'host-online-new' : 'host-online') + '">인터넷으로 방 만들기</button>' +
         '<button class="btn big" data-act="host">같은 와이파이로 방 만들기</button>' +
         '<button class="btn big" data-act="join">방 참가하기</button>' +
+        '<button class="btn big" data-act="friends">친구' + (friends().length ? ' · ' + friends().length + '명' : '') + '</button>' +
         '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
         '<p class="launch-foot"><b>인터넷 방</b>: 방 코드나 초대 링크로 앱·브라우저 누구나 들어와요(아이폰 가능).<br>' +
         '<b>같은 와이파이 방</b>: 한자리에서 인터넷 없이 해요.</p>' +
@@ -391,6 +392,7 @@
       (WEB && lsGet('tn.host') && validCode(lsGet('tn.room')) ? '<button class="btn primary big" data-act="host">진행 중인 내 방으로 돌아가기</button>' : '') +
       (IN_APP || WEB ? '<button class="btn ' + (WEB && lsGet('tn.host') ? '' : 'primary ') + 'big" data-act="' + (WEB && lsGet('tn.host') ? 'host-new' : 'host') + '">방 만들기</button>' : '') +
       '<button class="btn big" data-act="join">방 참가하기</button>' +
+      (WEB ? '<button class="btn big" data-act="friends">친구' + (friends().length ? ' · ' + friends().length + '명' : '') + '</button>' : '') +
       '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
       (WEB ? '<p class="launch-foot">인터넷으로 함께해요. 방장이 방을 만들고 <b>초대 링크</b>나 <b>방 코드</b>를 보내 주면 돼요.<br>앱 없이 휴대폰 브라우저로 할 수 있어요(아이폰도 가능).</p>' +
         (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? '' : '<a class="btn ghost sm app-dl" href="' + APK_URL + '" download>안드로이드 앱 받기 (APK)</a>')
@@ -442,7 +444,7 @@
       '<path d="M10 14h44v26H30l-10 10V40H10z"/><path d="M22 27h4M30 27h4M38 27h4" stroke-linecap="round"/>'],
     ['조사하고 단서 나누기', '장소를 골라 조사하면 **단서 카드**를 얻어요. 기회는 정해져 있어요. 단서는 모두에게 공개하거나, 한 사람에게만 보여주거나, 건네주거나, 숨길 수 있어요. 내 방은 내가 조사할 수 없어요.',
       '<circle cx="27" cy="27" r="14"/><path d="M37 37l15 15" stroke-width="5" stroke-linecap="round"/>'],
-    ['토론은 이렇게', '**시간표를 맞춰 보세요.** 누가 언제 어디 있었는지 차례로 물어보고, 단서와 어긋나는 말, 앞뒤가 바뀌는 말을 찾으세요. 자기 미션도 잊지 마세요.',
+    ['토론은 이렇게', '**시간표를 맞춰 보세요.** 누가 언제 어디 있었는지 차례로 물어보고, 단서와 어긋나는 말, 앞뒤가 바뀌는 말을 찾으세요. 자기 미션도 잊지 마세요. 오른쪽 위 말풍선으로 채팅과 귓속말도 할 수 있어요.',
       '<circle cx="32" cy="32" r="22"/><path d="M32 18v14l10 6" stroke-linecap="round"/>'],
     ['투표하고 진상 보기', '마지막에 **범인이라고 생각하는 사람에게 투표**하고 추가 질문에 답해요. 범인을 맞히면 범인 아닌 사람들이, 못 맞히면 범인이 이겨요. 미션과 정답으로 개인 점수도 나와요.',
       '<rect x="12" y="30" width="40" height="24" rx="3"/><path d="M22 30V14h20v16"/><path d="M26 22l5 5 9-9" stroke-linecap="round"/>']
@@ -904,6 +906,8 @@
     }
     if (!prev || prev.seq !== v.seq) onPhaseChange(prev, v);
     render();
+    chatOnView(v);
+    friendsOnView(v);
   }
 
   function onPhaseChange(prev, v) {
@@ -958,6 +962,7 @@
       case 'home': mount(screenHome()); break;
       case 'join': mount(screenJoin()); break;
       case 'rules': mount(screenRules()); break;
+      case 'friends': mount(screenFriends()); break;
       case 'setup': mount(screenSetup()); break;
       case 'resume': mount(screenResume()); break;
       case 'connecting': mount(WEB ? screenMsg('방 ' + JOIN_CODE + ' 찾는 중…', findText(), true, homeBtn()) : screenMsg('연결 중…', '방장 폰에 연결하고 있어요.', true)); break;
@@ -972,6 +977,7 @@
       default: break;
     }
     if (S.screen === 'game' && S.view && S.view.phase === 'lobby' && !S.tutAuto && !lsGet('tn.tut')) { S.tutAuto = true; openTutorial(); }
+    friendsBoot();
   }
 
   function homeBtn() { return IN_APP || WEB ? '<button class="btn ghost big" data-act="go-home">처음 화면으로</button>' : ''; }
@@ -1043,7 +1049,237 @@
     var sub = reached('prologue') ? sc.title : (sc.players + '인용 사건');
     return '<div class="bar-l"><div class="ph">' + esc(PN[v.phase]) + '</div><div class="ph-sub">' + esc(sub) + '</div></div>' +
       '<div class="bar-r"><span class="timer" id="timer"></span><span class="conn ' + esc(S.conn) + '" title="연결 상태"></span>' +
-      '<button class="icon-btn" data-act="menu" aria-label="메뉴">⋯</button></div>';
+      chatBtnHtml(v) + '<button class="icon-btn" data-act="menu" aria-label="메뉴">⋯</button></div>';
+  }
+
+  // ================================================================= FRIENDS (friend codes, adding, invites)
+  // Each device gets an 8-letter friend code. Messages go through the same public relay as internet rooms,
+  // encrypted with a key made from the receiver's code. Invites are kept on the relay for a while (retained),
+  // so a friend who opens the app a few minutes later still sees one.
+  var FR = { box: null, boxCode: '' };
+  var INV_TTL = 30 * 60000, HI_TTL = 7 * 86400000;
+  function frOK() { return !!(window.TNOnline && window.TNOnline.sendFriend && window.crypto && window.crypto.subtle); }
+  function myFriendCode(create) {
+    var c = lsGet('tn.fcode');
+    if ((!c || !window.TNOnline || !window.TNOnline.isFriendCode(c)) && create && window.TNOnline && window.crypto) { c = window.TNOnline.newFriendCode(); lsSet('tn.fcode', c); }
+    return c || '';
+  }
+  function myName() { var m = lsGet('tn.me') || {}; return m.name || (S.view && S.view.me && S.view.me.name) || '친구'; }
+  function friends() { var f = lsGet('tn.friends'); return Array.isArray(f) ? f : []; }
+  function isFriend(code) { return friends().some(function (x) { return x.code === code; }); }
+  function fmtCode(c) { return c ? c.slice(0, 4) + ' ' + c.slice(4) : ''; }
+  function cleanFriendCode(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+  function addFriend(code, name, quiet) {
+    code = cleanFriendCode(code);
+    if (!window.TNOnline || !window.TNOnline.isFriendCode(code)) { toast('친구 코드는 영문·숫자 8자리예요.'); return false; }
+    if (code === myFriendCode(false)) { toast('내 코드예요. 친구의 코드를 입력해 주세요.'); return false; }
+    name = E.cleanName(name || '') || '친구';
+    var list = friends(), old = list.filter(function (x) { return x.code === code; })[0];
+    if (old) { if (name !== '친구') { old.name = name; lsSet('tn.friends', list); } if (!quiet) toast(old.name + '님은 이미 친구예요.'); return true; }
+    list.push({ code: code, name: name, at: Date.now() });
+    lsSet('tn.friends', list);
+    if (!quiet) toast(name + '님을 친구로 추가했어요.');
+    var mine = myFriendCode(true);
+    if (frOK() && mine) window.TNOnline.sendFriend(code, { id: rid(12), k: 'hi', from: { code: mine, name: myName() }, at: Date.now() }, true);
+    friendsBoot();
+    return true;
+  }
+  function removeFriend(code) { lsSet('tn.friends', friends().filter(function (x) { return x.code !== code; })); }
+  function friendsBoot() {
+    var code = myFriendCode(false);
+    if (!code || !frOK()) return;
+    if (S.screen === 'game' && !WEB) { if (FR.box) { FR.box.stop(); FR.box = null; FR.boxCode = ''; } return; }   // Wi-Fi room in play: stay offline
+    if (FR.box && FR.boxCode === code) return;
+    if (FR.box) FR.box.stop();
+    FR.boxCode = code;
+    FR.box = window.TNOnline.inbox(code, onFriendMsg);
+  }
+  function onFriendMsg(m) {
+    if (!m || !m.from || !window.TNOnline.isFriendCode(m.from.code || '') || m.from.code === myFriendCode(false)) return;
+    var age = Date.now() - (+m.at || 0), seen = lsGet('tn.fseen') || [];
+    if (seen.indexOf(m.id) >= 0) return;
+    var name = E.cleanName(m.from.name || '') || '친구';
+    if (m.k === 'hi') {
+      if (age > HI_TTL) return;
+      lsSet('tn.fseen', seen.concat(m.id).slice(-200));
+      if (isFriend(m.from.code)) return;
+      toast(name + '님이 나를 친구로 추가했어요 · 눌러서 나도 추가', 7000, function () { addFriend(m.from.code, name); });
+      return;
+    }
+    if (m.k === 'inv') {
+      var room = validCode(m.room);
+      if (!room || age > INV_TTL || age < -INV_TTL) return;
+      lsSet('tn.fseen', seen.concat(m.id).slice(-200));
+      vibrate(200);
+      var title = String(m.title || '').slice(0, 60), n = +m.n || 0;
+      var body = '<h3>친구 초대</h3><p><b>' + esc(name) + '</b>님이 인터넷 방에 초대했어요.</p>' +
+        (title ? '<p class="muted">' + (n ? n + '인용 ' : '') + '「' + esc(title) + '」</p>' : '') +
+        '<button class="btn primary wide" data-act="inv-join" data-code="' + esc(room) + '">참가하기</button>' +
+        (!isFriend(m.from.code) ? '<button class="btn wide" data-act="fr-addinv" data-code="' + esc(m.from.code) + '" data-name="' + esc(name) + '">' + esc(name) + '님을 친구로 추가</button>' : '') +
+        '<button class="btn ghost wide" data-act="modal-close">나중에</button>';
+      if (S.screen === 'game') toast(name + '님이 다른 방으로 초대했어요 · 눌러서 보기', 8000, function () { openModal(body); });
+      else openModal(body);
+    }
+  }
+  function screenFriends() {
+    var mine = myFriendCode(true), list = friends();
+    var head = '<div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>친구</h2></div>';
+    if (!frOK() || !mine) {
+      return '<div class="page">' + head + '<section class="card"><p>이 폰의 웹 화면 구성요소가 오래돼서 친구 기능을 쓸 수 없어요. Play 스토어에서 "Android System WebView"와 Chrome을 업데이트해 주세요.</p></section></div>';
+    }
+    var rows = list.map(function (f) {
+      return '<li><span class="pname">' + esc(f.name) + '</span><span class="muted small fr-code">' + esc(fmtCode(f.code)) + '</span><span class="grow"></span>' +
+        '<button class="link" data-act="fr-del" data-code="' + esc(f.code) + '" data-name="' + esc(f.name) + '">삭제</button></li>';
+    }).join('');
+    return '<div class="page">' + head +
+      '<section class="card"><h3>내 친구 코드</h3><div class="fcode serif">' + esc(fmtCode(mine)) + '</div>' +
+      '<p class="muted small">친구에게 이 코드를 알려 주면 나를 친구로 추가할 수 있어요.</p>' +
+      '<div class="row2"><button class="btn" data-act="fr-copy">복사</button><button class="btn" data-act="fr-share">보내기</button></div></section>' +
+      '<form class="card" data-form="friend"><h3>친구 추가</h3>' +
+      '<input id="fr-code" class="code-in" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="친구 코드 8자리">' +
+      '<input id="fr-name" maxlength="12" autocomplete="off" placeholder="이름 (선택)">' +
+      '<button class="btn primary big" type="submit">추가</button></form>' +
+      '<section class="card"><div class="row-between"><h3>친구 목록</h3><span class="badge">' + list.length + '</span></div>' +
+      (list.length ? '<ul class="plist">' + rows + '</ul>' : '<p class="muted small">아직 친구가 없어요. 코드를 주고받거나, 게임 중 메뉴의 "함께하는 사람 친구 추가"로 한 번에 추가할 수 있어요.</p>') + '</section>' +
+      '<p class="hint">친구 초대는 <b>인터넷 방</b>의 대기실에서 보낼 수 있어요. 친구가 앱이나 웹을 열어 두면 초대가 바로 뜨고, 30분 안에 열어도 받아요.</p></div>';
+  }
+  function roomCodeNow() { return WEB ? (ROOM_CODE || JOIN_CODE) : ''; }
+  function openInvitePicker() {
+    var code = roomCodeNow(), list = friends();
+    if (!code) { modalAlert('친구 초대', '친구 초대는 인터넷 방에서 할 수 있어요. 같은 와이파이 방은 친구 폰의 "방 참가하기"에 자동으로 떠요.'); return; }
+    if (!frOK()) { netReady(); return; }
+    var rows = list.map(function (f) {
+      return '<li><span class="pname">' + esc(f.name) + '</span><span class="grow"></span><button class="btn sm" data-act="fr-send" data-code="' + esc(f.code) + '" data-name="' + esc(f.name) + '">초대</button></li>';
+    }).join('');
+    openModal('<h3>친구 초대</h3>' + (list.length ? '<ul class="plist fr-pick">' + rows + '</ul>' :
+      '<p class="muted">아직 친구가 없어요. 처음 화면의 <b>친구</b>에서 코드로 추가하거나, 아래 초대 링크를 보내 주세요.</p>') +
+      '<button class="btn wide" data-act="invite">초대 링크 보내기</button><button class="btn ghost wide" data-act="modal-close">닫기</button>');
+  }
+  function sendInvite(btn, code, name) {
+    var v = S.view, sc = v && SC[v.sid], mine = myFriendCode(true);
+    if (!sc || !mine) return;
+    btn.disabled = true; btn.textContent = '보내는 중…';
+    window.TNOnline.sendFriend(code, { id: rid(12), k: 'inv', from: { code: mine, name: myName() }, room: roomCodeNow(), title: sc.title, n: sc.players, at: Date.now() }, true).then(function (n) {
+      if (n) { btn.textContent = '보냈어요 ✓'; toast(name + '님에게 초대를 보냈어요.'); }
+      else { btn.disabled = false; btn.textContent = '다시 보내기'; toast('초대를 보내지 못했어요. 인터넷 연결을 확인해 주세요.'); }
+    });
+  }
+  function openRoomFriends() {
+    var v = S.view;
+    if (!v) return;
+    var others = v.players.filter(function (p) { return p.pid !== v.me.pid && p.fc; });
+    var rows = others.map(function (p) {
+      var f = isFriend(p.fc);
+      return '<li><span class="pname">' + esc(who(p.pid)) + '</span><span class="grow"></span>' +
+        (f ? '<span class="ok">친구 ✓</span>' : '<button class="btn sm" data-act="fr-addroom" data-code="' + esc(p.fc) + '" data-name="' + esc(p.name) + '">친구 추가</button>') + '</li>';
+    }).join('');
+    openModal('<h3>함께하는 사람 친구 추가</h3>' + (others.length ? '<ul class="plist fr-pick">' + rows + '</ul>' : '<p class="muted">친구로 추가할 수 있는 사람이 아직 없어요.</p>') +
+      '<p class="muted small">친구가 되면 다음에 인터넷 방을 만들 때 바로 초대할 수 있어요.</p><button class="btn ghost wide" data-act="modal-close">닫기</button>');
+  }
+  function friendsOnView(v) {
+    // a friend saved without a real name picks up the name they use in this room
+    var list = friends(), changed = false;
+    v.players.forEach(function (p) { list.forEach(function (f) { if (p.fc && f.code === p.fc && f.name === '친구' && p.name) { f.name = p.name; changed = true; } }); });
+    if (changed) lsSet('tn.friends', list);
+    if (v.feat && v.feat.indexOf('fc') >= 0 && S.fcSent !== v.gid + '|' + v.me.pid) {
+      var mine = myFriendCode(true);
+      if (mine) { S.fcSent = v.gid + '|' + v.me.pid; act({ t: 'fcode', code: mine }); }
+    }
+  }
+
+  // ================================================================= CHAT (room chat + whispers)
+  var CHAT_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>';
+  function chatList(v) { return (v && v.chat) || []; }
+  function chatUnread(v) {
+    var me = v.me.pid, r = S.chatRead || 0;
+    return chatList(v).filter(function (c) { return c.i > r && c.f !== me; }).length;
+  }
+  function chatBtnHtml(v) {
+    if (!Array.isArray(v.chat)) return '';
+    var n = chatUnread(v);
+    return '<button class="icon-btn chat-btn" data-act="chat" aria-label="채팅' + (n ? ', 안 읽은 메시지 ' + n + '개' : '') + '">' + CHAT_ICON +
+      (n ? '<span class="chat-badge">' + (n > 99 ? '99+' : n) + '</span>' : '') + '</button>';
+  }
+  function chatOpenEl() { return document.querySelector('.modal.chat-m .chat-list'); }
+  function chatTime(t) { var d = new Date(t - (S.offset || 0)); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function chatItemsHtml(v) {
+    var me = v.me.pid, list = chatList(v);
+    if (!list.length) return '<p class="chat-empty">아직 메시지가 없어요. 토론하면서 떠오른 질문이나 메모를 남겨 보세요.<br>받는 사람을 고르면 그 사람에게만 보이는 귓속말이 돼요.</p>';
+    return list.map(function (c) {
+      var mine = c.f === me, wh = !!c.to;
+      var head = mine ? (wh ? '→ ' + esc(who(c.to)) + '에게 귓속말' : '') : esc(who(c.f)) + (wh ? ' · 나에게 귓속말' : '');
+      return '<div class="chat-msg' + (mine ? ' me' : '') + (wh ? ' wh' : '') + '">' + (head ? '<div class="chat-who">' + head + '</div>' : '') +
+        '<div class="chat-bub">' + esc(c.x).replace(/\n/g, '<br>') + '</div><div class="chat-t">' + chatTime(c.t) + '</div></div>';
+    }).join('');
+  }
+  function chatToOptions(v) {
+    var opts = '<option value="">모두에게</option>';
+    v.players.forEach(function (p) { if (p.pid !== v.me.pid) opts += '<option value="' + esc(p.pid) + '"' + (S.chatTo === p.pid ? ' selected' : '') + '>' + esc(who(p.pid)) + '에게만 (귓속말)</option>'; });
+    return opts;
+  }
+  function chatMarkRead(v) {
+    var list = chatList(v);
+    if (!list.length) return;
+    var last = list[list.length - 1].i;
+    if (last > (S.chatRead || 0)) { S.chatRead = last; lsSet('tn.chatread', { gid: v.gid, i: last }); }
+  }
+  function openChat() {
+    var v = S.view;
+    if (!v) return;
+    if (S.chatTo && !v.players.some(function (p) { return p.pid === S.chatTo; })) S.chatTo = '';
+    openModal('<div class="chat"><div class="chat-head"><h3>채팅</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>' +
+      '<div class="chat-list" id="chat-list">' + chatItemsHtml(v) + '</div>' +
+      '<div class="chat-compose"><select id="chat-to" aria-label="받는 사람">' + chatToOptions(v) + '</select>' +
+      '<div class="chat-row"><textarea id="chat-in" rows="1" maxlength="300" placeholder="메시지 입력" enterkeyhint="send"></textarea>' +
+      '<button class="btn primary" data-act="chat-send">보내기</button></div></div></div>', 'chat-m');
+    var l = chatOpenEl();
+    if (l) { l.__n = chatList(v).length ? chatList(v)[chatList(v).length - 1].i : 0; l.scrollTop = l.scrollHeight; }
+    chatMarkRead(v);
+    patch('#g-bar', headerHtml(v));
+  }
+  function chatSend() {
+    var inp = document.getElementById('chat-in'), sel = document.getElementById('chat-to');
+    if (!inp) return;
+    var x = inp.value.trim();
+    if (!x) { inp.focus(); return; }
+    S.chatTo = sel ? sel.value : '';
+    act({ t: 'chat', x: x, to: S.chatTo || null });
+    inp.value = '';
+    inp.style.height = '';
+    inp.focus();
+  }
+  // Called on every view: refresh an open chat, otherwise toast new messages from others.
+  function chatOnView(v) {
+    var list = chatList(v), last = list.length ? list[list.length - 1].i : 0;
+    if (S.chatGid !== v.gid) {   // first view of this room: restore what was already read, no toasts for history
+      S.chatGid = v.gid;
+      var saved = lsGet('tn.chatread');
+      S.chatRead = saved && saved.gid === v.gid ? saved.i : 0;
+      S.chatToastI = last;
+    }
+    var l = chatOpenEl();
+    if (l) {
+      if (l.__n !== last) {
+        var nearEnd = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+        l.innerHTML = chatItemsHtml(v);
+        l.__n = last;
+        if (nearEnd) l.scrollTop = l.scrollHeight;
+      }
+      chatMarkRead(v);
+      var sel = document.getElementById('chat-to');
+      if (sel && sel.__np !== v.players.length) { sel.innerHTML = chatToOptions(v); sel.__np = v.players.length; }
+      S.chatToastI = last;
+      return;
+    }
+    if (last > (S.chatToastI || 0)) {
+      var fresh = list.filter(function (c) { return c.i > (S.chatToastI || 0) && c.f !== v.me.pid; });
+      S.chatToastI = last;
+      if (fresh.length) {
+        var c = fresh[fresh.length - 1], tx = c.x.length > 40 ? c.x.slice(0, 40) + '…' : c.x;
+        vibrate(60);
+        toast((c.to ? '귓속말 · ' : '') + whoShort(c.f) + ': ' + tx + (fresh.length > 1 ? ' 외 ' + (fresh.length - 1) + '개' : ''), 4500, openChat);
+      }
+    }
   }
 
   function tabsHtml(v) {
@@ -1106,6 +1342,8 @@
     html += '<section class="card"><div class="row-between"><h3>참가자</h3><span class="badge">' + have + ' / ' + sc.players + '</span></div>' +
       '<ul class="plist">' + rows + '</ul>' + (!v.me.host ? '<button class="link" data-act="rename">이름 바꾸기</button>' : '') + '</section>';
     if (have < sc.players) html += '<p class="hint">' + (sc.players - have) + '명이 더 들어와야 시작할 수 있어요.</p>';
+    if (roomCodeNow() && have < sc.players) html += '<section class="card tut-card"><div><b>친구 초대</b><div class="muted small">친구 목록에서 골라 이 방으로 불러요.</div></div><button class="btn sm primary" data-act="fr-invite">친구 초대</button></section>';
+    if (v.players.some(function (p) { return p.pid !== v.me.pid && p.fc && !isFriend(p.fc); })) html += '<section class="card tut-card"><div><b>함께하는 사람</b><div class="muted small">같이 하는 사람을 친구로 추가해 두면 다음에 바로 초대할 수 있어요.</div></div><button class="btn sm" data-act="fr-room">친구 추가</button></section>';
     html += '<section class="card tut-card"><div><b>처음 해 보나요?</b><div class="muted small">1분이면 규칙을 알 수 있어요.</div></div><button class="btn sm" data-act="tut-open">1분 안내 보기</button></section>';
     return html;
   }
@@ -1515,6 +1753,8 @@
   function menu() {
     var v = S.view, host = IS_HOST;
     var items = '<button class="btn wide" data-act="m-rules">게임 방법</button>';
+    if (v && v.players.some(function (p) { return p.pid !== v.me.pid && p.fc; })) items += '<button class="btn wide" data-act="fr-room">함께하는 사람 친구 추가</button>';
+    if (roomCodeNow()) items += '<button class="btn wide" data-act="fr-invite">친구 초대</button>';
     if (host) {
       items += '<button class="btn wide" data-act="m-joininfo">' + (WEB ? '초대 링크·QR 보기' : '참가 주소·QR 보기') + '</button>';
       items += '<button class="btn wide danger" data-act="m-close">방 닫기 (모두 종료)</button>';
@@ -1611,6 +1851,28 @@
         break;
       case 'scen-pick': closeModal(); act({ t: 'scenario', sid: d.sid }); break;
       case 'menu': menu(); break;
+      case 'chat': openChat(); break;
+      case 'friends': S.screen = 'friends'; render(); friendsBoot(); break;
+      case 'fr-copy': copyText(myFriendCode(true), '친구 코드를 복사했어요'); break;
+      case 'fr-share': {
+        var ft = '「백 개의 밤」 친구 코드: ' + myFriendCode(true) + '\n앱의 친구 → 친구 추가에 입력해 주세요.';
+        if (navigator.share) navigator.share({ text: ft }).catch(function () { /* cancelled */ }); else copyText(ft, '친구 코드를 복사했어요');
+        break;
+      }
+      case 'fr-del': confirmBox(d.name + '님을 친구에서 삭제할까요?', '', '삭제', function () { closeAllModals(); removeFriend(d.code); render(); }, true); break;
+      case 'fr-invite': closeAllModals(); openInvitePicker(); break;
+      case 'fr-send': sendInvite(el, d.code, d.name); break;
+      case 'fr-room': closeAllModals(); openRoomFriends(); break;
+      case 'fr-addroom': if (addFriend(d.code, d.name, true)) { el.outerHTML = '<span class="ok">친구 ✓</span>'; toast(d.name + '님을 친구로 추가했어요.'); render(); } break;
+      case 'fr-addinv': if (addFriend(d.code, d.name)) el.remove(); break;
+      case 'inv-join': {
+        var jc = validCode(d.code);
+        if (!jc) break;
+        if (S.screen === 'game') confirmBox('지금 방에서 나가고 참가할까요?', '진행 중인 게임에서 나가게 돼요.', '참가', function () { closeAllModals(); joinWithCode(jc); });
+        else { closeAllModals(); joinWithCode(jc); }
+        break;
+      }
+      case 'chat-send': chatSend(); break;
       case 'm-rules': closeModal(); openModal('<h3>게임 방법</h3>' + rulesHtml() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
       case 'm-joininfo': closeModal(); openModal(joinPanel() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
       case 'm-close': closeModal(); confirmBox('방을 닫을까요?', '모든 사람의 게임이 끝나고, 진행 기록도 지워져요.', '방 닫기', hostCloseRoom, true); break;
@@ -1627,6 +1889,9 @@
     if (!kind) return;
     e.preventDefault();
     if (kind === 'manual') manualJoin(($('#addr') || {}).value);
+    else if (kind === 'friend') {
+      if (addFriend(($('#fr-code') || {}).value, ($('#fr-name') || {}).value)) render();
+    }
     else if (kind === 'code') {
       var code = validCode(($('#rcode') || {}).value);
       if (!code) { toast('코드는 영문·숫자 6자리예요. 예: K7P2QX'); return; }
@@ -1689,6 +1954,12 @@
     ensureConnected();
   };
   document.addEventListener('click', onClick);
+  document.addEventListener('keydown', function (e) {
+    if (e.target && e.target.id === 'chat-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); chatSend(); }
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'chat-in') { e.target.style.height = ''; e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px'; }
+  });
   document.addEventListener('submit', onSubmit, true);
   setInterval(tick, 1000);
   if (!NET || (WEB && !IS_HOST && !JOIN_CODE)) launcherBoot();

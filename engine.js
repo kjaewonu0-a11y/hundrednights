@@ -19,6 +19,7 @@
   var READY_PHASES = { lobby: 1, select: 1, prologue: 1, brief: 1, intro: 1, inv1: 1, disc1: 1, event: 1, inv2: 1, disc2: 1, result: 1 };
   var CLUE_PHASES = { intro: 1, inv1: 1, disc1: 1, event: 1, inv2: 1, disc2: 1 };
   var MAX_LOG = 400;
+  var MAX_CHAT = 300, CHAT_LEN = 300, CHAT_VIEW = 80, CHAT_GAP = 400;
 
   function phaseIndex(ph) { return PHASES.indexOf(ph); }
 
@@ -158,8 +159,42 @@
         case 'show': return this.show(p, m.c, m.to);
         case 'give': return this.give(p, m.c, m.to);
         case 'vote': return this.vote(p, m);
+        case 'chat': return this.chat(p, m.x, m.to);
+        case 'fcode': return this.setFriendCode(p, m.code);
         default: return { err: '알 수 없는 요청이에요.' };
       }
+    },
+
+    // Room chat: everyone, or a whisper to one player. Kept with the game state so it survives a host resume.
+    chat: function (p, x, to) {
+      var s = this.s;
+      if (!s.chat) { s.chat = []; s.chatN = 0; }
+      var text = String(x == null ? '' : x).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+      if (!text) return { err: '보낼 내용을 입력해 주세요.' };
+      if (text.length > CHAT_LEN) text = text.slice(0, CHAT_LEN);
+      var target = null;
+      if (to) {
+        target = this.player(to);
+        if (!target || target === p) return { err: '귓속말 상대를 다시 골라 주세요.' };
+      }
+      var now = this.now();
+      if (p.lastChat && now - p.lastChat < CHAT_GAP) return { err: '조금 천천히 보내 주세요.' };
+      p.lastChat = now;
+      s.chatN = (s.chatN || 0) + 1;
+      s.chat.push({ i: s.chatN, t: now, f: p.pid, to: target ? target.pid : null, x: text });
+      if (s.chat.length > MAX_CHAT) s.chat.splice(0, s.chat.length - MAX_CHAT);
+      return { ok: true };
+    },
+    // Friend code shared with the room so players can add each other as friends.
+    setFriendCode: function (p, code) {
+      code = String(code || '').toUpperCase();
+      if (!/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(code)) return { err: '친구 코드가 올바르지 않아요.' };
+      p.fc = code;
+      return { ok: true };
+    },
+    chatFor: function (pid) {
+      var list = (this.s.chat || []).filter(function (c) { return !c.to || c.to === pid || c.f === pid; });
+      return list.slice(-CHAT_VIEW);
     },
 
     rename: function (p, name) {
@@ -492,8 +527,9 @@
         t: 'view', gid: s.gid, sid: s.sid, phase: s.phase, seq: s.seq, t0: s.t0, now: this.now(),
         dur: this.durationMin(s.phase),
         me: { pid: pid, cid: p ? p.cid : null, ready: p ? p.ready : false, picks: s.picks[pid] || 0, host: !!(p && p.host), name: p ? p.name : '' },
-        players: s.players.map(function (q) { return { pid: q.pid, name: q.name, cid: q.cid, ready: q.ready, on: q.on, host: !!q.host }; }),
-        locs: locs, mine: mine, seen: seen, pub: pub, log: s.log.slice(-150), skip: s.skip,
+        players: s.players.map(function (q) { return { pid: q.pid, name: q.name, cid: q.cid, ready: q.ready, on: q.on, host: !!q.host, fc: q.fc || null }; }),
+        feat: ['chat', 'fc'],
+        locs: locs, mine: mine, seen: seen, pub: pub, log: s.log.slice(-150), skip: s.skip, chat: this.chatFor(pid),
         canAdvance: this.canAdvance(), vote: vote,
         result: (s.phase === 'result' || s.phase === 'end') ? s.result : null
       };
