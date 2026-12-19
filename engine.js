@@ -20,6 +20,8 @@
   var CLUE_PHASES = { intro: 1, inv1: 1, disc1: 1, event: 1, inv2: 1, disc2: 1 };
   var MAX_LOG = 400;
   var MAX_CHAT = 300, CHAT_LEN = 300, CHAT_VIEW = 80, CHAT_GAP = 400;
+  var TURN_IDLE = 60000; // after this long on one turn, others may pass that turn on
+  var INV_PHASES = { inv1: 1, inv2: 1 };
 
   function phaseIndex(ph) { return PHASES.indexOf(ph); }
 
@@ -133,6 +135,7 @@
     detach: function (pid) {
       var p = this.player(pid);
       if (p && !p.host) p.on = false;
+      if (this.s && INV_PHASES[this.s.phase]) this.refreshTurn();
     },
     takeover: function (pid, token) {
       var p = this.player(pid);
@@ -155,6 +158,9 @@
         case 'pick': return this.pick(p, m.c);
         case 'randpick': return this.randomPick(p);
         case 'inv': return this.investigate(p, m.l);
+        case 'draw': return this.drawCard(p, m.i);
+        case 'stopinv': return this.stopInv(p);
+        case 'tskip': return this.turnSkip(p);
         case 'pub': return this.publish(p, m.c);
         case 'show': return this.show(p, m.c, m.to);
         case 'give': return this.give(p, m.c, m.to);
@@ -232,6 +238,7 @@
       var s = this.s;
       if (!READY_PHASES[s.phase]) return { err: '지금은 준비 단계가 아니에요.' };
       if (on && s.phase === 'select' && !p.cid) return { err: '먼저 캐릭터를 골라 주세요.' };
+      if (on && INV_PHASES[s.phase] && !this.turnsDone()) return { err: '모든 조사 차례가 끝나면 준비할 수 있어요.' };
       p.ready = on;
       this.checkAdvance();
       return { ok: true };
@@ -243,6 +250,7 @@
       if (!this.offline().length) return { err: '연결이 끊긴 사람이 없어요.' };
       if (s.phase === 'lobby' || s.phase === 'prologue' || s.phase === 'select') return { err: '캐릭터를 정하기 전에는 모두 연결되어 있어야 해요.' };
       s.skip = true;
+      if (INV_PHASES[s.phase]) this.refreshTurn();
       if (s.phase === 'vote' || s.phase === 'runoff') this.checkVotes();
       else this.checkAdvance();
       return { ok: true };
@@ -259,6 +267,7 @@
         return s.players.length === sc.players && s.players.every(function (p) { return p.on; });
       }
       if (s.phase === 'select') return s.players.every(function (p) { return !!p.cid; });
+      if (INV_PHASES[s.phase]) return this.turnsDone();
       return !!NEXT[s.phase];
     },
 
@@ -283,8 +292,10 @@
         });
       } else if (ph === 'inv1') {
         s.players.forEach(function (p) { s.picks[p.pid] = sc.picks[0]; });
+        this.startDraw(1);
       } else if (ph === 'inv2') {
         s.players.forEach(function (p) { s.picks[p.pid] = (s.picks[p.pid] || 0) + sc.picks[1]; });
+        this.startDraw(2);
       } else if (ph === 'event') {
         var give = (sc.event && sc.event.give) || {};
         s.players.forEach(function (p) {
@@ -293,7 +304,9 @@
             self.send(p.pid, { t: 'got', c: cid, from: null });
           });
         });
-      } else if (ph === 'vote') {
+      }
+      if (!INV_PHASES[ph]) { s.draw = null; s.turn = null; }
+      if (ph === 'vote') {
         s.votes = {};
         s.rvotes = {};
         s.runoff = null;
@@ -339,6 +352,8 @@
       var s = this.s, sc = this.sc;
       if (s.phase !== 'inv1' && s.phase !== 'inv2') return { err: '지금은 조사 시간이 아니에요.' };
       if ((s.picks[p.pid] || 0) <= 0) return { err: '조사 기회를 모두 썼어요.' };
+      if (!s.turn) return { err: '먼저 카드를 뽑아 조사 순서를 정해요.' };
+      if (this.turnPid() !== p.pid) return { err: '지금은 내 차례가 아니에요.' };
       var l = this.loc(lid);
       if (!l) return { err: '없는 장소예요.' };
       if (l.owner && l.owner === p.cid) return { err: '자기 소지품·방은 직접 조사할 수 없어요.' };
@@ -352,7 +367,122 @@
       s.picks[p.pid]--;
       this.log({ k: 'inv', p: p.pid, l: lid });
       this.send(p.pid, { t: 'found', c: cid });
+      this.nextTurn();
       return { ok: true, c: cid };
+    },
+
+    // ------------------------------------------------------------ investigation turns
+    // Each investigation round starts with a card draw: everyone takes one face-down card,
+    // and the numbers (1 = first) fix the order. Then players investigate one place per turn,
+    // going round in that order until nobody has a pick left (or everyone has stopped).
+    startDraw: function (round) {
+      var s = this.s, n = s.players.length, deck = [], i;
+      for (i = 1; i <= n; i++) deck.push(i);
+      for (i = deck.length - 1; i > 0; i--) { var j = Math.floor(this.rand() * (i + 1)), x = deck[i]; deck[i] = deck[j]; deck[j] = x; }
+      s.draw = { r: round, deck: deck, took: {} };
+      s.turn = null;
+      this.refreshTurn();
+    },
+
+    drawCard: function (p, slot) {
+      var s = this.s, d = s.draw;
+      if (!INV_PHASES[s.phase] || !d) return { err: '지금은 카드를 뽑을 때가 아니에요.' };
+      if (s.turn) return { err: '조사 순서가 이미 정해졌어요.' };
+      if (d.took[p.pid] != null) return { err: '이미 카드를 뽑았어요.' };
+      slot = Number(slot);
+      if (slot % 1 !== 0 || slot < 0 || slot >= d.deck.length) return { err: '카드를 다시 골라 주세요.' };
+      for (var k in d.took) if (d.took[k] === slot) return { err: '다른 사람이 먼저 뽑은 카드예요.' };
+      d.took[p.pid] = slot;
+      this.log({ k: 'draw', p: p.pid, v: d.deck[slot] });
+      this.refreshTurn();
+      return { ok: true, v: d.deck[slot] };
+    },
+
+    // Fills in cards for players we no longer wait for, starts the turns once everyone drew,
+    // and moves past a turn that belongs to someone we no longer wait for.
+    refreshTurn: function () {
+      var s = this.s, d = s.draw, self = this;
+      if (!INV_PHASES[s.phase] || !d) return;
+      if (!s.turn) {
+        var waiting = s.players.filter(function (p) { return d.took[p.pid] == null; });
+        if (waiting.some(function (p) { return !self.gone(p); })) return;
+        waiting.forEach(function (p) {
+          for (var i = 0; i < d.deck.length; i++) {
+            var used = false;
+            for (var k in d.took) if (d.took[k] === i) used = true;
+            if (!used) { d.took[p.pid] = i; break; }
+          }
+        });
+        var order = s.players.slice().sort(function (a, b) { return d.deck[d.took[a.pid]] - d.deck[d.took[b.pid]]; })
+          .map(function (p) { return p.pid; });
+        s.turn = { order: order, i: -1, stop: {}, done: false, t0: this.now() };
+        this.log({ k: 'order', r: d.r, order: order });
+        this.nextTurn();
+        return;
+      }
+      var cur = this.turnPid();
+      if (cur && !this.canTakeTurn(this.player(cur))) this.nextTurn();
+    },
+
+    gone: function (p) { return this.s.skip && !p.on; },
+
+    hasTarget: function (p) {
+      var s = this.s, sc = this.sc, round = this.round();
+      return sc.locs.some(function (l) {
+        if (l.owner && l.owner === p.cid) return false;
+        return l.clues.some(function (c) { return !s.clues[c] && (sc.clues[c].round || 1) <= round; });
+      });
+    },
+
+    canTakeTurn: function (p) {
+      var t = this.s.turn;
+      return !!p && !t.stop[p.pid] && (this.s.picks[p.pid] || 0) > 0 && !this.gone(p) && this.hasTarget(p);
+    },
+
+    turnPid: function () {
+      var t = this.s.turn;
+      return t && !t.done && t.i >= 0 ? t.order[t.i] : null;
+    },
+
+    turnsDone: function () { return !!(this.s.turn && this.s.turn.done); },
+
+    nextTurn: function () {
+      var s = this.s, t = s.turn;
+      if (!t || t.done) return;
+      for (var step = 1; step <= t.order.length; step++) {
+        var i = (t.i + step) % t.order.length;
+        if (this.canTakeTurn(this.player(t.order[i]))) {
+          t.i = i;
+          t.t0 = this.now();
+          this.send(t.order[i], { t: 'myturn' });
+          return;
+        }
+      }
+      t.i = -1;
+      t.done = true;
+      this.log({ k: 'tdone', r: s.draw ? s.draw.r : this.round() });
+      this.checkAdvance();
+    },
+
+    stopInv: function (p) {
+      var s = this.s, t = s.turn;
+      if (!INV_PHASES[s.phase]) return { err: '지금은 조사 시간이 아니에요.' };
+      if (!t) return { err: '먼저 카드를 뽑아 조사 순서를 정해요.' };
+      if (t.done || t.stop[p.pid]) return { ok: true };
+      t.stop[p.pid] = 1;
+      this.log({ k: 'stop', p: p.pid, left: s.picks[p.pid] || 0 });
+      if (this.turnPid() === p.pid) this.nextTurn();
+      return { ok: true };
+    },
+
+    turnSkip: function (p) {
+      var s = this.s, t = s.turn, cur = this.turnPid();
+      if (!INV_PHASES[s.phase] || !cur) return { err: '넘길 차례가 없어요.' };
+      if (cur === p.pid) return { err: '내 차례는 "조사 마치기"로 끝낼 수 있어요.' };
+      if (this.now() - t.t0 < TURN_IDLE) return { err: '조금 더 기다려 주세요.' };
+      this.log({ k: 'tskip', p: cur, by: p.pid });
+      this.nextTurn();
+      return { ok: true };
     },
 
     ownedClue: function (p, cid) {
@@ -530,9 +660,28 @@
         players: s.players.map(function (q) { return { pid: q.pid, name: q.name, cid: q.cid, ready: q.ready, on: q.on, host: !!q.host, fc: q.fc || null }; }),
         feat: ['chat', 'fc'],
         locs: locs, mine: mine, seen: seen, pub: pub, log: s.log.slice(-150), skip: s.skip, chat: this.chatFor(pid),
-        canAdvance: this.canAdvance(), vote: vote,
+        canAdvance: this.canAdvance(), vote: vote, draw: this.drawView(pid), turn: this.turnView(),
         result: (s.phase === 'result' || s.phase === 'end') ? s.result : null
       };
+    },
+
+    drawView: function (pid) {
+      var s = this.s, d = s.draw;
+      if (!INV_PHASES[s.phase] || !d) return null;
+      var cards = d.deck.map(function (v, i) {
+        var by = null;
+        for (var k in d.took) if (d.took[k] === i) by = k;
+        return by ? { by: by, v: v } : { by: null };
+      });
+      return { r: d.r, cards: cards, mine: d.took[pid] != null ? d.took[pid] : null, done: !!s.turn };
+    },
+
+    turnView: function () {
+      var s = this.s, t = s.turn;
+      if (!INV_PHASES[s.phase] || !t) return null;
+      var left = {};
+      t.order.forEach(function (pid) { left[pid] = s.picks[pid] || 0; });
+      return { order: t.order, cur: this.turnPid(), done: t.done, stop: Object.keys(t.stop), left: left, t0: t.t0, idle: TURN_IDLE };
     },
 
     restart: function () {
@@ -542,7 +691,7 @@
       s.seq++;
       s.t0 = this.now();
       s.clues = {}; s.picks = {}; s.log = []; s.votes = {}; s.rvotes = {};
-      s.runoff = null; s.result = null; s.skip = false; s.firstCounts = null;
+      s.runoff = null; s.result = null; s.skip = false; s.firstCounts = null; s.draw = null; s.turn = null;
       s.players.forEach(function (p) { p.cid = null; p.ready = false; });
       return { ok: true };
     },

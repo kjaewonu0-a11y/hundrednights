@@ -38,8 +38,8 @@
     select: '모두 확정하면 각자 캐릭터 정보를 받아요',
     brief: '다른 사람에게 화면을 보여주지 마세요',
     intro: '모두 소개를 마치면 조사를 시작해요',
-    inv1: '모두 조사를 마치면 토론해요', disc1: '모두 동의하면 다음으로', event: '모두 읽으면 2차 조사',
-    inv2: '모두 조사를 마치면 최종 토론', disc2: '모두 준비되면 투표가 시작돼요', result: '모두 준비되면 진상이 공개돼요'
+    inv1: '모든 조사 차례가 끝나면 토론해요', disc1: '모두 동의하면 다음으로', event: '모두 읽으면 2차 조사',
+    inv2: '모든 조사 차례가 끝나면 최종 토론', disc2: '모두 준비되면 투표가 시작돼요', result: '모두 준비되면 진상이 공개돼요'
   };
 
   // ----------------------------------------------------------------- utils
@@ -521,7 +521,7 @@
       '<rect x="14" y="8" width="36" height="48" rx="4"/><path d="M22 20h20M22 28h20M22 36h12"/><circle cx="44" cy="46" r="6"/>'],
     ['말하기 규칙은 하나', '**범인만 거짓말을 할 수 있어요.** 나머지는 거짓말 금지예요. 대신 숨기거나 대답을 피하는 건 괜찮아요. 시트에 없는 사실은 지어내지 마세요.',
       '<path d="M10 14h44v26H30l-10 10V40H10z"/><path d="M22 27h4M30 27h4M38 27h4" stroke-linecap="round"/>'],
-    ['조사하고 단서 나누기', '장소를 골라 조사하면 **단서 카드**를 얻어요. 기회는 정해져 있어요. 단서는 모두에게 공개하거나, 한 사람에게만 보여주거나, 건네주거나, 숨길 수 있어요. 내 방은 내가 조사할 수 없어요.',
+    ['조사하고 단서 나누기', '조사 때마다 **카드를 한 장씩 뽑아 순서**를 정해요. 숫자가 작은 사람부터 한 명씩 장소를 골라 **단서 카드**를 얻어요. 기회는 정해져 있어요. 단서는 모두에게 공개하거나, 한 사람에게만 보여주거나, 건네주거나, 숨길 수 있어요. 내 방은 내가 조사할 수 없어요.',
       '<circle cx="27" cy="27" r="14"/><path d="M37 37l15 15" stroke-width="5" stroke-linecap="round"/>'],
     ['토론은 이렇게', '**시간표를 맞춰 보세요.** 누가 언제 어디 있었는지 차례로 물어보고, 단서와 어긋나는 말, 앞뒤가 바뀌는 말을 찾으세요. 자기 미션도 잊지 마세요. 오른쪽 위 말풍선으로 채팅과 귓속말도 할 수 있어요.',
       '<circle cx="32" cy="32" r="22"/><path d="M32 18v14l10 6" stroke-linecap="round"/>'],
@@ -558,7 +558,10 @@
         '다른 사람의 화면을 들여다보지 마세요.'
       ]) +
       '<h3>조사와 단서</h3>' + ul([
+        '조사 단계마다 먼저 **카드를 한 장씩 뽑아 순서**를 정해요. 1번부터 한 명씩 한 곳을 골라 조사하고, 기회가 남은 사람끼리 같은 순서로 다시 돌아요.',
         '장소를 골라 조사하면 단서를 한 장 얻어요. 조사 기회는 정해져 있어요.',
+        '내 차례가 오면 알림이 와요. 한 사람이 1분 넘게 고르지 않으면 다른 사람이 **차례 넘기기**를 누를 수 있어요.',
+        '**조사 마치기**를 누르면 그 단계의 남은 차례를 건너뛰어요. 1차 조사에서 남긴 기회는 2차 조사로 넘어가요.',
         '**자기 방·소지품은 직접 조사할 수 없어요.** 다른 사람이 찾아낼 수 있어요.',
         '얻은 단서는 모두에게 **공개**하거나, 한 사람에게만 **보여주거나**, **건네줄** 수 있어요. 숨겨 둘 수도 있어요.',
         '누가 어디서 단서를 얻었는지는 기록에 남아요.'
@@ -1016,6 +1019,9 @@
     } else if (m.t === 'got') {
       vibrate(120);
       openClue(m.c, { fresh: true, note: m.from ? whoShort(m.from) + '이(가) 건네준 단서' : '새로 얻은 단서' });
+    } else if (m.t === 'myturn') {
+      vibrate(160);
+      toast('내 차례예요. 조사할 장소를 골라 주세요.', 4000, function () { S.tab = 'main'; render(); });
     } else if (m.t === 'pubbed') {
       var c = curSc().clues[m.c];
       toast(whoShort(m.by) + ': 「' + (c ? c.title : '단서') + '」 공개 · 눌러서 보기', 5000, function () { openClue(m.c); });
@@ -1525,17 +1531,70 @@
       ruleBox() + '</section>' + list;
   }
 
+  function invRound(v) { return v.phase === 'inv1' ? '1차' : '2차'; }
+  function myTurn(v) { return !!(v.turn && v.turn.cur === v.me.pid); }
+  function turnIdle(v) {
+    var t = v.turn;
+    return !!(t && t.cur && t.cur !== v.me.pid && (Date.now() + S.offset) - t.t0 >= t.idle);
+  }
+  function iStopped(v) { return !!(v.turn && v.turn.stop.indexOf(v.me.pid) >= 0); }
+
+  // card draw that fixes the investigation order (1 goes first)
+  function drawPanel(v) {
+    var d = v.draw, mineDone = d.mine != null;
+    var cards = d.cards.map(function (c, i) {
+      if (c.by) {
+        var me = c.by === v.me.pid;
+        return '<div class="pcard up' + (me ? ' mine' : '') + (me && S.flipSlot === i && Date.now() < S.flipUntil ? ' flip' : '') + '"><b>' + c.v + '</b><small>' + esc(me ? '나' : whoShort(c.by)) + '</small></div>';
+      }
+      return mineDone ? '<div class="pcard back dim" aria-hidden="true"><span class="pc-q">?</span></div>'
+        : '<button class="pcard back" data-act="draw" data-i="' + i + '" aria-label="카드 ' + (i + 1) + ' 뽑기"><span class="pc-q">?</span></button>';
+    }).join('');
+    var waiting = v.players.filter(function (p) { return !d.cards.some(function (c) { return c.by === p.pid; }); });
+    return '<section class="card draw-card"><div class="eyebrow">' + invRound(v) + ' 조사 순서 정하기</div>' +
+      '<h3>' + (mineDone ? '다른 사람이 뽑기를 기다려요' : '카드를 한 장 뽑으세요') + '</h3>' +
+      '<p class="muted small">숫자가 작은 사람부터 한 명씩 장소를 골라 조사해요.</p>' +
+      '<div class="deck">' + cards + '</div>' +
+      (waiting.length ? '<div class="muted small">아직 안 뽑은 사람: ' + waiting.map(function (p) { return esc(whoShort(p.pid)); }).join(', ') + '</div>' : '') +
+      '</section>';
+  }
+
+  function turnPanel(v) {
+    var t = v.turn, mine = myTurn(v);
+    var items = t.order.map(function (pid, i) {
+      var stop = t.stop.indexOf(pid) >= 0, left = t.left[pid] || 0;
+      var cls = (pid === t.cur ? 'cur' : '') + ((stop || !left) && pid !== t.cur ? ' off' : '') + (pid === v.me.pid ? ' me' : '');
+      return '<li class="' + cls + '"><span class="tn">' + (i + 1) + '</span><span class="tname">' + esc(pid === v.me.pid ? '나' : whoShort(pid)) + '</span>' +
+        '<span class="tl">' + (stop ? '마침' : left ? left + '회' : '끝') + '</span></li>';
+    }).join('');
+    var now = '', btns = '';
+    if (t.done) {
+      now = '<p class="turn-now">모든 조사 차례가 끝났어요. 단서를 살펴본 뒤 준비를 눌러 주세요.</p>';
+    } else if (mine) {
+      now = '<p class="turn-now mine">내 차례예요. 조사할 장소를 하나 고르세요.</p>';
+      btns = '<button class="btn sm ghost" data-act="stopinv">조사 마치기</button>';
+    } else {
+      now = '<p class="turn-now">지금 차례: <b>' + esc(whoShort(t.cur)) + '</b></p>';
+      if (!iStopped(v) && v.me.picks > 0) btns += '<button class="btn sm ghost" data-act="stopinv">조사 마치기</button>';
+      if (turnIdle(v)) btns += '<button class="btn sm" data-act="tskip">' + esc(whoShort(t.cur)) + ' 차례 넘기기</button>';
+    }
+    return '<section class="card turn-card' + (mine ? ' my' : '') + '"><div class="eyebrow">' + invRound(v) + ' 조사 순서</div>' +
+      '<ol class="torder">' + items + '</ol>' + now + (btns ? '<div class="turn-btns">' + btns + '</div>' : '') + '</section>';
+  }
+
   function mainInv(v) {
-    var sc = curSc(), me = v.me, dots = '';
+    var sc = curSc(), me = v.me, dots = '', mine = myTurn(v);
     for (var i = 0; i < Math.min(me.picks, 8); i++) dots += '<i></i>';
-    var html = '<section class="inv-head"><div><div class="eyebrow">' + (v.phase === 'inv1' ? '1차' : '2차') + ' 조사</div>' +
+    var html = '<section class="inv-head"><div><div class="eyebrow">' + invRound(v) + ' 조사</div>' +
       '<div class="picks">남은 조사 기회 <b>' + me.picks + '</b>회 <span class="pdots">' + dots + '</span></div></div></section>';
+    if (v.turn) html += turnPanel(v);
+    else if (v.draw) html += drawPanel(v);
     if (v.phase === 'inv2') html += '<p class="hint">새로운 단서가 나타난 장소가 있어요.</p>';
     html += sc.locs.map(function (l) {
       var st = null;
       for (var j = 0; j < v.locs.length; j++) if (v.locs[j].id === l.id) st = v.locs[j];
       var own = l.owner && l.owner === me.cid;
-      var can = !own && st.left > 0 && me.picks > 0;
+      var can = !own && st.left > 0 && me.picks > 0 && mine;
       var later = v.phase === 'inv1' && l.clues.some(function (k) { return (sc.clues[k].round || 1) > 1; });
       var meta = own ? '내 방·소지품이라 직접 조사할 수 없어요' : st.left > 0 ? '남은 단서 ' + st.left + '개'
         : (st.n === 0 && later) ? '2차 조사 때 살펴볼 수 있어요' : '더 찾을 것이 없어요';
@@ -1714,6 +1773,11 @@
       case 'join': return esc((plOf(e.p) || {}).name || '누군가') + '님 입장';
       case 'kick': return esc(e.name) + '님이 나갔어요';
       case 'inv': return '<b>' + esc(whoShort(e.p)) + '</b> — ' + esc((locOf(e.l) || {}).name || '') + ' 조사, 단서 1장 획득';
+      case 'draw': return '<b>' + esc(whoShort(e.p)) + '</b> — 순서 카드 ' + e.v + '번';
+      case 'order': return e.r + '차 조사 순서: ' + (e.order || []).map(function (p) { return esc(whoShort(p)); }).join(' → ');
+      case 'stop': return '<b>' + esc(whoShort(e.p)) + '</b> — 조사 마침' + (e.left ? ' (남은 기회 ' + e.left + '회)' : '');
+      case 'tskip': return '<b>' + esc(whoShort(e.p)) + '</b>의 차례를 넘김';
+      case 'tdone': return e.r + '차 조사 차례 끝';
       case 'pub': return '<b>' + esc(whoShort(e.p)) + '</b> — 「' + esc(curSc().clues[e.c].title) + '」 공개';
       case 'show': return '<b>' + esc(whoShort(e.p)) + '</b> → ' + esc(whoShort(e.to)) + ': 단서 하나를 보여줌';
       case 'give': return '<b>' + esc(whoShort(e.p)) + '</b> → ' + esc(whoShort(e.to)) + ': 단서 하나를 건넴';
@@ -1741,7 +1805,8 @@
       return v.me.host ? '<div class="dock-in"><button class="btn ghost wide" data-act="restart">같은 멤버로 새 게임</button></div>' : '';
     }
     var n = v.players.filter(function (p) { return p.ready; }).length;
-    var dis = (v.phase === 'lobby' && v.players.length < sc.players) || (v.phase === 'select' && !v.me.cid);
+    var dis = (v.phase === 'lobby' && v.players.length < sc.players) || (v.phase === 'select' && !v.me.cid) ||
+      ((v.phase === 'inv1' || v.phase === 'inv2') && !(v.turn && v.turn.done) && !v.me.ready);
     var label = v.me.ready ? '준비됨 · 취소' : READY_LABEL[v.phase];
     return '<div class="dock-in"><div class="ready-row">' +
       '<button class="ready-n" data-act="who-ready"><span class="rn"><b>' + n + '</b>/' + v.players.length + '</span><span class="rl">준비</span></button>' +
@@ -1772,6 +1837,14 @@
   function modalAlert(title, body) {
     openModal('<h3>' + esc(title) + '</h3>' + (body ? '<p>' + fmt(body) + '</p>' : '') + '<button class="btn primary wide" data-act="modal-close">확인</button>');
   }
+  function confirmStopInv() {
+    var v = S.view;
+    if (!v) return;
+    var n = v.me.picks, r1 = v.phase === 'inv1';
+    confirmBox('조사를 마칠까요?', n ? ('남은 조사 기회 ' + n + '회는 ' + (r1 ? '2차 조사로 넘어가요.' : '사라져요.')) : '이번 조사에서 남은 차례를 건너뛰어요.',
+      '조사 마치기', function () { act({ t: 'stopinv' }); });
+  }
+
   function confirmBox(title, body, ok, cb, danger) {
     var m = openModal('<h3>' + esc(title) + '</h3>' + (body ? '<p>' + fmt(body) + '</p>' : '') +
       '<div class="row"><button class="btn ghost" data-act="modal-close">취소</button><button class="btn ' + (danger ? 'danger' : 'primary') + '" data-act="ok">' + esc(ok) + '</button></div>');
@@ -1901,6 +1974,9 @@
       case 'pick': act({ t: 'pick', c: d.c }); break;
       case 'randpick': act({ t: 'randpick' }); break;
       case 'inv': act({ t: 'inv', l: d.l }); break;
+      case 'draw': S.flipSlot = Number(d.i); S.flipUntil = Date.now() + 700; vibrate(40); act({ t: 'draw', i: Number(d.i) }); break;
+      case 'stopinv': confirmStopInv(); break;
+      case 'tskip': act({ t: 'tskip' }); break;
       case 'clue': openClue(d.c); break;
       case 'photo': openPhoto(d.src, ''); break;
       case 'read': readGame(); break;
@@ -2020,6 +2096,10 @@
   function tick() {
     watchdog();
     var v = S.view, el = document.getElementById('timer');
+    if (v && S.screen === 'game') {
+      var idle = turnIdle(v);
+      if (idle !== !!S.idleShown) { S.idleShown = idle; render(); }
+    }
     if (!el || !v) return;
     if (!v.dur) { if (el.textContent) el.textContent = ''; el.className = 'timer'; return; }
     var left = Math.round((v.t0 + v.dur * 60000 - (Date.now() + S.offset)) / 1000);
