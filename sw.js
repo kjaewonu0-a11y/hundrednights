@@ -1,6 +1,6 @@
 // 백 개의 밤 웹판: 한 번 받은 파일은 다시 받지 않게 저장해 둔다.
 // 코드(html·js·css)는 새 판이 있으면 새 것을 쓰고, 사진·글꼴은 저장해 둔 것을 먼저 쓴다.
-var VER = 'bn-v4';
+var VER = 'bn-v6';
 var CORE = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'online.js', 'data.js',
   'vendor/qrcode.js', 'vendor/inflate.js', 'img/index.js', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];
 

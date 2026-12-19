@@ -369,19 +369,21 @@
   Inbox.prototype.stop = function () { this.stopped = true; this.mqs.forEach(function (m) { m.close(); }); this.mqs = []; };
   // 남겨 두기(retain)로 보내면 친구가 몇 분 뒤에 앱을 열어도 받는다. 닿은 중계 서버 수를 돌려준다.
   function sendFriend(code, msg, retain) {
+    // 먼저 받은 중계 서버 하나가 확인되면 바로 "보냄"으로 끝낸다. 나머지 서버에도 계속 보내 둔다.
     var room = friendRoom(code);
     return room.ready.then(function () {
       var topic = room.base + '/f';
-      return Promise.all(BROKERS.map(function (u) {
-        var m = new MQ(u);
-        return m.connect(6000).then(function () {
-          return room.seal(msg).then(function (b) {
-            m.pubRaw(topic, b, !!retain);
-            return new Promise(function (r) { setTimeout(function () { m.close(); r(1); }, 600); });
-          });
-        }, function () { m.close(); return 0; });
-      }));
-    }).then(function (a) { return a.reduce(function (x, y) { return x + y; }, 0); }, function () { return 0; });
+      return new Promise(function (resolve) {
+        var left = BROKERS.length, sent = false;
+        function settle(ok) { left--; if (ok && !sent) { sent = true; resolve(1); } else if (!left && !sent) resolve(0); }
+        BROKERS.forEach(function (u) {
+          var m = new MQ(u);
+          m.connect(6000).then(function () {
+            return room.seal(msg).then(function (b) { m.pubRaw(topic, b, !!retain); settle(true); setTimeout(function () { m.close(); }, 600); });
+          }).catch(function () { m.close(); settle(false); });
+        });
+      });
+    }).catch(function () { return 0; });
   }
 
   // ---------------------------------------------------------------- 밖으로 내보내는 것

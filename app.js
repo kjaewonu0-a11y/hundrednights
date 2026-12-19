@@ -195,9 +195,88 @@
     var e = IMGX[sid];
     if (!e) return '';
     if (kind === 'cover') return e.cover ? 'img/' + sid + '/cover.' + (e.ext || 'webp') : '';
-    var list = kind === 'char' ? e.chars : e.locs;
+    var list = kind === 'char' ? e.chars : kind === 'clue' ? e.clues : e.locs;
     if (!list || list.indexOf(id) < 0) return '';
-    return 'img/' + sid + '/' + (kind === 'char' ? 'c_' : 'l_') + id + '.' + (e.ext || 'webp');
+    return 'img/' + sid + '/' + (kind === 'char' ? 'c_' : kind === 'clue' ? 'k_' : 'l_') + id + '.' + (e.ext || 'webp');
+  }
+  // small square photo at the start of a clue row (rows without a photo look as before)
+  function clueThumb(cid) {
+    var src = imgSrc(viewSid(), 'clue', cid);
+    return src ? '<img class="clue-thumb" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" onerror="this.remove()">' : '';
+  }
+  function openPhoto(src, alt) {
+    if (!src) return;
+    var el = document.createElement('div');
+    el.className = 'photo-zoom';
+    el.innerHTML = '<img src="' + esc(src) + '" alt="' + esc(alt || '') + '"><button class="photo-x" aria-label="닫기">×</button>';
+    el.onclick = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    document.body.appendChild(el);
+  }
+
+  // ---------------------------------------------------------------- READER ("자세히 읽기")
+  // Shows any part of the screen as plain text in a full-screen view with adjustable letter size and copy.
+  var READ_FS = [15, 17, 19, 22, 26];
+  function readFs() { var v = lsGet('tn.readfs'), i = +v; return v == null || isNaN(i) || i < 0 || i >= READ_FS.length ? 2 : i; }
+  function plainText(el) {
+    if (!el) return '';
+    var box = document.createElement('div');
+    box.style.cssText = 'position:absolute;left:-10000px;top:0;width:640px;white-space:normal';
+    var c = el.cloneNode(true);
+    var drop = c.querySelectorAll('button, img, svg, input, textarea, select, .no-read, .clue-ph, .tab-n');
+    for (var i = 0; i < drop.length; i++) drop[i].parentNode.removeChild(drop[i]);
+    box.appendChild(c);
+    document.body.appendChild(box);
+    var t = box.innerText || box.textContent || '';
+    document.body.removeChild(box);
+    return t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function openReader(title, text) {
+    if (!text) { toast('읽을 내용이 없어요.'); return; }
+    closeReader();
+    var el = document.createElement('div');
+    el.className = 'reader';
+    el.setAttribute('role', 'dialog');
+    el.innerHTML = '<div class="reader-bar"><div class="reader-t">' + esc(title || '자세히 읽기') + '</div>' +
+      '<button class="reader-b" data-rd="-" aria-label="글자 작게">가−</button><button class="reader-b" data-rd="+" aria-label="글자 크게">가+</button>' +
+      '<button class="reader-b" data-rd="copy">복사</button><button class="reader-b x" data-rd="close" aria-label="닫기">×</button></div>' +
+      '<div class="reader-body"></div>';
+    var body = el.querySelector('.reader-body');
+    body.textContent = text;
+    body.style.fontSize = READ_FS[readFs()] + 'px';
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-rd]') : null;
+      if (!b) return;
+      var a = b.getAttribute('data-rd'), i = readFs();
+      if (a === 'close') closeReader();
+      else if (a === '+' || a === '-') { i = Math.max(0, Math.min(READ_FS.length - 1, i + (a === '+' ? 1 : -1))); lsSet('tn.readfs', String(i)); body.style.fontSize = READ_FS[i] + 'px'; }
+      else if (a === 'copy') copyText(text);
+    });
+    document.body.appendChild(el);
+  }
+  function closeReader() { var r = document.querySelector('.reader'); if (r) { r.parentNode.removeChild(r); return true; } return false; }
+  function copyText(t) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(function () { toast('복사했어요.'); }, function () { copyOld(t); }); return; }
+    } catch (e) {}
+    copyOld(t);
+  }
+  function copyOld(t) {
+    var ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('복사했어요.'); } catch (e) { toast('복사하지 못했어요.'); }
+    document.body.removeChild(ta);
+  }
+  function readGame() {
+    var v = S.view; if (!v) return;
+    var tab = document.querySelector('#g-tabs .tab.on');
+    openReader(PN[v.phase] + (tab ? ' · ' + plainText(tab) : ''), plainText(document.getElementById('g-main')));
+  }
+  function readModal() {
+    var top = modals[modals.length - 1];
+    if (!top) return;
+    var paper = top.el.querySelector('.paper') || top.el.querySelector('.sheet-m');
+    var h = top.el.querySelector('h3');
+    openReader(h ? plainText(h) : '자세히 읽기', plainText(paper));
   }
   function imgTag(src, cls, alt) {
     return src ? '<img class="' + cls + '" src="' + esc(src) + '" alt="' + esc(alt || '') + '" loading="lazy" decoding="async" onerror="this.remove()">' : '';
@@ -494,7 +573,8 @@
   function screenRules() {
     return '<div class="page"><div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>게임 방법</h2></div>' +
       '<section class="card tut-card"><div><b>처음 해 보나요?</b><div class="muted small">그림으로 1분 만에 보는 안내예요.</div></div><button class="btn sm primary" data-act="tut-open">1분 안내 보기</button></section>' +
-      '<section class="card">' + rulesHtml() + '</section></div>';
+      '<section class="card rules-card">' + rulesHtml() + '</section>' +
+      '<button class="btn ghost wide" data-act="read-page" data-sel=".rules-card" data-title="게임 방법">글로만 자세히 읽기</button></div>';
   }
 
   // ================================================================= CLIENT
@@ -1049,7 +1129,8 @@
     var sub = reached('prologue') ? sc.title : (sc.players + '인용 사건');
     return '<div class="bar-l"><div class="ph">' + esc(PN[v.phase]) + '</div><div class="ph-sub">' + esc(sub) + '</div></div>' +
       '<div class="bar-r"><span class="timer" id="timer"></span><span class="conn ' + esc(S.conn) + '" title="연결 상태"></span>' +
-      chatBtnHtml(v) + '<button class="icon-btn" data-act="menu" aria-label="메뉴">⋯</button></div>';
+      chatBtnHtml(v) + '<button class="icon-btn read-btn" data-act="read" aria-label="자세히 읽기" title="자세히 읽기">가</button>' +
+      '<button class="icon-btn" data-act="menu" aria-label="메뉴">⋯</button></div>';
   }
 
   // ================================================================= FRIENDS (friend codes, adding, invites)
@@ -1410,7 +1491,7 @@
     var tl = (c.time || []).map(function (t) { return '<tr><th>' + esc(t[0]) + '</th><td>' + fmt(t[1]) + '</td></tr>'; }).join('');
     var ms = (c.missions || []).map(function (m) { return '<li><span class="pts">' + m.points + '점</span><span>' + fmt(m.text) + '</span></li>'; }).join('');
     var items = (c.start || []).map(function (k) {
-      return '<button class="clue-row" data-act="clue" data-c="' + k + '"><span class="serif">' + esc(sc.clues[k].title) + '</span><span class="muted small">소지품</span></button>';
+      return '<button class="clue-row" data-act="clue" data-c="' + k + '">' + clueThumb(k) + '<span class="serif">' + esc(sc.clues[k].title) + '</span><span class="muted small">소지품</span></button>';
     }).join('');
     return '<section class="sheet">' +
       imgTag(imgSrc(viewSid(), 'char', c.id), 'sheet-portrait', c.name) +
@@ -1471,7 +1552,7 @@
 
   function clueRow(cid, meta) {
     var c = curSc().clues[cid];
-    return '<button class="clue-row" data-act="clue" data-c="' + cid + '"><span class="serif">' + esc(c.title) + '</span>' +
+    return '<button class="clue-row" data-act="clue" data-c="' + cid + '">' + clueThumb(cid) + '<span class="serif">' + esc(c.title) + '</span>' +
       '<span class="muted small">' + esc(meta || clueSource(cid)) + '</span></button>';
   }
 
@@ -1726,9 +1807,11 @@
       '<button class="btn" data-act="give" data-c="' + cid + '">건네주기</button></div>' : '';
     openModal('<div class="paper' + (opts.fresh ? ' fresh' : '') + '">' +
       (opts.note ? '<div class="paper-note">' + esc(opts.note) + '</div>' : '') +
-      '<div class="paper-src">' + esc(clueSource(cid)) + '</div><h3 class="paper-t serif">' + esc(c.title) + '</h3>' +
+      '<div class="paper-src">' + esc(clueSource(cid)) + '</div>' +
+      (imgSrc(v.sid, 'clue', cid) ? '<button class="clue-ph" data-act="photo" data-src="' + esc(imgSrc(v.sid, 'clue', cid)) + '" aria-label="사진 크게 보기">' + imgTag(imgSrc(v.sid, 'clue', cid), 'clue-photo', c.title) + '<span class="clue-ph-z">크게 보기</span></button>' : '') +
+      '<h3 class="paper-t serif">' + esc(c.title) + '</h3>' +
       '<div class="paper-x serif">' + paras(c.text) + '</div><div class="paper-st">' + esc(status) + '</div></div>' +
-      actions + '<button class="btn ghost wide" data-act="modal-close">닫기</button>', 'clue-modal');
+      actions + '<div class="row2"><button class="btn ghost" data-act="read-modal">자세히 읽기</button><button class="btn ghost" data-act="modal-close">닫기</button></div>', 'clue-modal');
   }
 
   function interstitial(text) {
@@ -1819,6 +1902,10 @@
       case 'randpick': act({ t: 'randpick' }); break;
       case 'inv': act({ t: 'inv', l: d.l }); break;
       case 'clue': openClue(d.c); break;
+      case 'photo': openPhoto(d.src, ''); break;
+      case 'read': readGame(); break;
+      case 'read-modal': readModal(); break;
+      case 'read-page': openReader(d.title || '자세히 읽기', plainText(document.querySelector(d.sel || '#app'))); break;
       case 'pub':
         confirmBox('모두에게 공개할까요?', '공개한 단서는 되돌릴 수 없어요.', '공개', function () { closeAllModals(); act({ t: 'pub', c: d.c }); });
         break;
@@ -1913,6 +2000,9 @@
   }
 
   function onBack() {
+    if (closeReader()) return true;
+    var pz = document.querySelector('.photo-zoom');
+    if (pz) { pz.parentNode.removeChild(pz); return true; }
     if (modals.length) { closeModal(); return true; }
     if (!NET || (WEB && !IS_HOST && !JOIN_CODE)) {
       if (S.screen !== 'home') {
