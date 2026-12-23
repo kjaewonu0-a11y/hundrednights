@@ -132,10 +132,15 @@
     }
     copyText(text + '\n' + url, '초대 링크를 복사했어요. 카톡 등에 붙여 넣어 보내세요');
   }
+  var NO_NET = '중계 서버에 닿지 않아요. 와이파이를 바꾸거나 모바일 데이터를 켜 보세요.';   // 학교·회사 와이파이가 막는 일이 잦다
+  function hostNetText() {
+    if (WEB && S.downAt && Date.now() - S.downAt > 10000) return NO_NET;
+    return WEB && H && H.ws && H.ws.readyState === 0 ? '방을 인터넷에 여는 중이에요' : '게임 서버에 다시 연결하는 중이에요';
+  }
   function findText() {
     var f = S.find;
     if (!f) return '방장에게 연결하고 있어요.';
-    if (f.st === 'net') return '중계 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요. 계속 다시 시도하고 있어요.';
+    if (f.st === 'net') return NO_NET + ' 계속 다시 시도하고 있어요.';
     if (f.st === 'none') return '방 코드 ' + JOIN_CODE + '인 방을 찾지 못했어요. 코드가 맞는지, 방장이 방 화면을 켜 두었는지 확인해 주세요. 계속 다시 시도하고 있어요.';
     if (f.st === 'away' || f.st === 'waiting') return '방장이 잠시 자리를 비운 것 같아요. 방장이 돌아오면 자동으로 들어가요.';
     return '방장에게 연결하고 있어요.';
@@ -1561,7 +1566,7 @@
   function bannerHtml(v) {
     var msgs = [];
     if (S.conn === 'closed' || S.conn === 'connecting') {
-      msgs.push(IS_HOST ? '게임 서버에 다시 연결하는 중이에요' : WEB && S.find && (S.find.st === 'away' || S.find.st === 'waiting') ? '방장이 잠시 자리를 비웠어요. 돌아오면 이어져요.' : '연결이 끊겼어요. 다시 연결하는 중이에요.');
+      msgs.push(IS_HOST ? hostNetText() : WEB && S.find && S.find.st === 'net' ? NO_NET : WEB && S.find && (S.find.st === 'away' || S.find.st === 'waiting') ? '방장이 잠시 자리를 비웠어요. 돌아오면 이어져요.' : '연결이 끊겼어요. 다시 연결하는 중이에요.');
     }
     if (verMismatch(v) && v.phase !== 'end') msgs.push(v.hv ? '방장과 버전이 달라요(방장 ' + v.hv + ', 나 ' + APP_VER + '). 글이 다르게 보일 수 있어요.' : '방장이 예전 버전을 쓰고 있어요. 글이 다르게 보일 수 있어요.');
     var off = v.players.filter(function (p) { return !p.on; });
@@ -2548,6 +2553,8 @@
 
   function tick() {
     watchdog();
+    if (S.conn === 'open') S.downAt = 0; else if (!S.downAt) S.downAt = Date.now();
+    if (IS_HOST && S.downAt) renderConn();
     var v = S.view, el = document.getElementById('timer');
     if (v && S.screen === 'game') {
       var idle = turnIdle(v);
@@ -2599,6 +2606,8 @@
   document.addEventListener('keydown', function (e) {   // 컴퓨터: Esc로 닫기, 화살표로 단서 넘기기
     var tag = e.target && e.target.tagName;
     if (e.key === 'Escape' && (document.querySelector('.pz, .reader') || modals.length)) { e.preventDefault(); onBack(); return; }
+    var zb = /^[-+=_]$/.test(e.key) && !e.ctrlKey && !e.metaKey && document.querySelector('.pz [data-z="' + (e.key === '-' || e.key === '_' ? '-' : '+') + '"]');
+    if (zb) { e.preventDefault(); zb.click(); return; }   // 사진: +와 -로 확대
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && topClue() && !document.querySelector('.pz, .reader') && tag !== 'INPUT' && tag !== 'TEXTAREA') turnClue(e.key === 'ArrowRight' ? 1 : -1);
   });
   document.addEventListener('submit', onSubmit, true);
