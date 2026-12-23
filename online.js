@@ -19,7 +19,8 @@
   var BROKERS = QS.broker ? QS.broker.split(',') : root.TN_BROKERS || [
     'wss://broker.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
-    'wss://test.mosquitto.org:8081/mqtt'
+    'wss://test.mosquitto.org:8081/mqtt',
+    'wss://mqtt.eclipseprojects.io/mqtt'   // 443 포트: 학교·회사 와이파이처럼 다른 포트를 막는 곳에서도 닿는다
   ];
   var CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   var TENC = new TextEncoder(), TDEC = new TextDecoder();
@@ -252,7 +253,7 @@
     known.seen = now;
     known.via = known.via.filter(function (v) { return v.m !== mq && now - v.t < VIA_MS; }); known.via.unshift({ m: mq, t: now });
     if (fresh) { known.j = now; this.emit('J' + c + '|'); if (m.k === 'J' || m.k === 'P') return; }
-    if (m.k === 'J') { if (now - (known.j || 0) > 700) { known.j = now; this.emit('J' + c + '|'); } }   // 중계 서버 세 곳으로 한꺼번에 온 같은 인사는 한 번만
+    if (m.k === 'J') { if (now - (known.j || 0) > 700) { known.j = now; this.emit('J' + c + '|'); } }   // 중계 서버 여러 곳으로 한꺼번에 온 같은 인사는 한 번만
     else if (m.k === 'M' && typeof m.d === 'string') this.emit('M' + c + '|' + m.d);
     else if (m.k === 'P' && now - this.lastB > 6000 && now - known.hb > 3500) {
       // 방장 화면이 다른 창에 가려지면 브라우저가 타이머를 늦춘다. 그동안에도 참가자가 끊겼다고 여기지 않게 바로 답한다.

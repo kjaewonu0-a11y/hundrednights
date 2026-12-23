@@ -15,17 +15,17 @@ html.fs2 { font-size: 18px; }
 html.fs3 { font-size: 20.5px; }
 
 /* 사건마다 다른 색 (tools/themes.py로 계산: 어떤 색이든 본문 14:1, 보조 글씨 7:1 이상) */
-:root, .theme-base { --bg:#0e0f1f; --bg2:#151729; --card:#1c1e32; --card2:#262940; --line:#333753; --line2:#4d5277; --text:#f4f0e6; --text2:#d4d5df; --muted:#b4b5bf; --accent:#f1ca73; --accent-ink:#1e1400; --accent-soft:rgba(241,202,115,.15); --glow:rgba(241,202,115,.10); --accent-line:rgba(241,202,115,.55); --paper:#f8efdd; --ink:#241e1a; --ink2:#5e5040; }
-.theme-s3, .theme-night { --bg:#0c111d; --bg2:#121829; --card:#171f33; --card2:#202a42; --line:#2d3953; --line2:#455575; --text:#ecf0f8; --text2:#ced6e5; --muted:#acb6cb; --accent:#a8c6ff; --accent-ink:#0c1628; --accent-soft:rgba(168,198,255,.15); --glow:rgba(168,198,255,.10); --accent-line:rgba(168,198,255,.55); --paper:#eef0f3; --ink:#191f2c; --ink2:#495363; }
-.theme-s4, .theme-brass { --bg:#15100d; --bg2:#1e1713; --card:#271e18; --card2:#342820; --line:#46352c; --line2:#655042; --text:#f8efe2; --text2:#e2d3c0; --muted:#c4b3a0; --accent:#eab266; --accent-ink:#211301; --accent-soft:rgba(234,178,102,.15); --glow:rgba(234,178,102,.10); --accent-line:rgba(234,178,102,.55); --paper:#fbefd6; --ink:#281d11; --ink2:#654d33; }
-.theme-s5, .theme-abyss { --bg:#02141a; --bg2:#061c24; --card:#0a232d; --card2:#112f3b; --line:#1a3f4a; --line2:#2b5d6b; --text:#e4f4f4; --text2:#c0dcdd; --muted:#9bbdc1; --accent:#52d8c9; --accent-ink:#001b18; --accent-soft:rgba(82,216,201,.15); --glow:rgba(82,216,201,.10); --accent-line:rgba(82,216,201,.55); --paper:#eaf2f0; --ink:#0e2325; --ink2:#3b595b; }
-.theme-ink { --bg:#12110f; --bg2:#1b1913; --card:#222019; --card2:#2e2b23; --line:#3e392e; --line2:#5c5445; --text:#f5f0e4; --text2:#ddd5c6; --muted:#beb5a3; --accent:#fea28e; --accent-ink:#250f0a; --accent-soft:rgba(254,162,142,.15); --glow:rgba(254,162,142,.10); --accent-line:rgba(254,162,142,.55); --paper:#f7f0df; --ink:#231e18; --ink2:#5c513e; }
-.theme-rose { --bg:#180e12; --bg2:#21141b; --card:#2b1a22; --card2:#38232d; --line:#4c2f3e; --line2:#6f465d; --text:#f9ecf1; --text2:#e4cfd8; --muted:#c7aeb9; --accent:#fc9dbb; --accent-ink:#240e15; --accent-soft:rgba(252,157,187,.15); --glow:rgba(252,157,187,.10); --accent-line:rgba(252,157,187,.55); --paper:#f8edef; --ink:#2b191f; --ink2:#684853; }
-.theme-forest { --bg:#0c130e; --bg2:#121b15; --card:#16241a; --card2:#1e3024; --line:#293f31; --line2:#3f5d4a; --text:#eaf3eb; --text2:#cbdbcd; --muted:#a6bdab; --accent:#9fd38a; --accent-ink:#0d1a07; --accent-soft:rgba(159,211,138,.15); --glow:rgba(159,211,138,.10); --accent-line:rgba(159,211,138,.55); --paper:#edf2e7; --ink:#152318; --ink2:#445948; }
-.theme-neon { --bg:#130e1d; --bg2:#1b142a; --card:#231a35; --card2:#2f2345; --line:#3e2f5d; --line2:#5e4785; --text:#f3edff; --text2:#dad0f0; --muted:#baafd3; --accent:#d3a8fd; --accent-ink:#1b1124; --accent-soft:rgba(211,168,253,.15); --glow:rgba(211,168,253,.10); --accent-line:rgba(211,168,253,.55); --paper:#f2eef8; --ink:#221b2f; --ink2:#584c6b; }
-.theme-steel { --bg:#0f1115; --bg2:#16191e; --card:#1c2027; --card2:#262b34; --line:#323a45; --line2:#4c5664; --text:#edf0f4; --text2:#d1d6de; --muted:#aeb7c2; --accent:#90c5eb; --accent-ink:#031826; --accent-soft:rgba(144,197,235,.15); --glow:rgba(144,197,235,.10); --accent-line:rgba(144,197,235,.55); --paper:#eef0f3; --ink:#1b2027; --ink2:#4a545f; }
-.theme-ember { --bg:#170f0c; --bg2:#221610; --card:#2a1c15; --card2:#39261c; --line:#4d3222; --line2:#724b33; --text:#f9eee5; --text2:#e6d2c2; --muted:#c9b19d; --accent:#fda668; --accent-ink:#241104; --accent-soft:rgba(253,166,104,.15); --glow:rgba(253,166,104,.10); --accent-line:rgba(253,166,104,.55); --paper:#faeee1; --ink:#2b1b10; --ink2:#684c36; }
-.theme-sand { --bg:#13110c; --bg2:#1c1810; --card:#242015; --card2:#302a1c; --line:#403924; --line2:#5f5437; --text:#f5f0e1; --text2:#ded5c0; --muted:#bfb59c; --accent:#e8c66a; --accent-ink:#1d1500; --accent-soft:rgba(232,198,106,.15); --glow:rgba(232,198,106,.10); --accent-line:rgba(232,198,106,.55); --paper:#f7f0da; --ink:#251e10; --ink2:#5e5136; }
+:root, .theme-base { --bg:#0e0f1f; --bg2:#151729; --card:#1c1e32; --card2:#262940; --line:#333753; --line2:#4d5277; --text:#f4f0e6; --text2:#d4d5df; --muted:#b4b5bf; --accent:#f1ca73; --accent-ink:#1e1400; --accent-soft:rgba(241,202,115,.15); --glow:rgba(241,202,115,.10); --accent-line:rgba(241,202,115,.55); --paper:#f7efdf; --ink:#241e1a; --ink2:#5e5040; }
+.theme-s3, .theme-night { --bg:#0c111d; --bg2:#12182a; --card:#171f34; --card2:#1f2a43; --line:#2c3954; --line2:#445577; --text:#edf0f7; --text2:#d0d6e2; --muted:#aeb6c7; --accent:#a8c6ff; --accent-ink:#0c1628; --accent-soft:rgba(168,198,255,.15); --glow:rgba(168,198,255,.10); --accent-line:rgba(168,198,255,.55); --paper:#eef0f3; --ink:#191f2c; --ink2:#495363; }
+.theme-s4, .theme-brass { --bg:#15100d; --bg2:#1e1713; --card:#271e17; --card2:#34281f; --line:#47352b; --line2:#665041; --text:#f6efe5; --text2:#e0d4c5; --muted:#c1b3a4; --accent:#eab266; --accent-ink:#211301; --accent-soft:rgba(234,178,102,.15); --glow:rgba(234,178,102,.10); --accent-line:rgba(234,178,102,.55); --paper:#faefd9; --ink:#281d11; --ink2:#654d33; }
+.theme-s5, .theme-abyss { --bg:#01141a; --bg2:#051c24; --card:#09232e; --card2:#0f2f3c; --line:#173f4b; --line2:#285d6c; --text:#e6f3f3; --text2:#c5dbdc; --muted:#a1bcbf; --accent:#52d8c9; --accent-ink:#001b18; --accent-soft:rgba(82,216,201,.15); --glow:rgba(82,216,201,.10); --accent-line:rgba(82,216,201,.55); --paper:#ebf2f0; --ink:#0e2325; --ink2:#3b595b; }
+.theme-ink { --bg:#12110f; --bg2:#1b1912; --card:#222019; --card2:#2e2b22; --line:#3e392d; --line2:#5d5444; --text:#f4f0e6; --text2:#dbd5c9; --muted:#bcb5a7; --accent:#fea28e; --accent-ink:#250f0a; --accent-soft:rgba(254,162,142,.15); --glow:rgba(254,162,142,.10); --accent-line:rgba(254,162,142,.55); --paper:#f6f0e0; --ink:#231e18; --ink2:#5c513e; }
+.theme-rose { --bg:#180e12; --bg2:#22141b; --card:#2b1a22; --card2:#39232e; --line:#4d2e3e; --line2:#70455e; --text:#f7edf1; --text2:#e1d1d8; --muted:#c3afb8; --accent:#fc9dbb; --accent-ink:#240e15; --accent-soft:rgba(252,157,187,.15); --glow:rgba(252,157,187,.10); --accent-line:rgba(252,157,187,.55); --paper:#f7edef; --ink:#2b191f; --ink2:#684853; }
+.theme-forest { --bg:#0c130e; --bg2:#121b15; --card:#152419; --card2:#1d3023; --line:#283f31; --line2:#3e5e4a; --text:#ebf2ec; --text2:#cddacf; --muted:#a9bbad; --accent:#9fd38a; --accent-ink:#0d1a07; --accent-soft:rgba(159,211,138,.15); --glow:rgba(159,211,138,.10); --accent-line:rgba(159,211,138,.55); --paper:#edf2e8; --ink:#152318; --ink2:#445948; }
+.theme-neon { --bg:#130e1d; --bg2:#1b142b; --card:#231a36; --card2:#2f2346; --line:#3e2e5f; --line2:#5e4687; --text:#f2edfc; --text2:#d9d1eb; --muted:#b9b0cd; --accent:#d3a8fd; --accent-ink:#1b1124; --accent-soft:rgba(211,168,253,.15); --glow:rgba(211,168,253,.10); --accent-line:rgba(211,168,253,.55); --paper:#f2eef7; --ink:#221b2f; --ink2:#584c6b; }
+.theme-steel { --bg:#0f1115; --bg2:#16191e; --card:#1c2027; --card2:#262b34; --line:#313a45; --line2:#4c5665; --text:#eef0f3; --text2:#d2d6dc; --muted:#afb7bf; --accent:#90c5eb; --accent-ink:#031826; --accent-soft:rgba(144,197,235,.15); --glow:rgba(144,197,235,.10); --accent-line:rgba(144,197,235,.55); --paper:#eef0f3; --ink:#1b2027; --ink2:#4a545f; }
+.theme-ember { --bg:#170f0c; --bg2:#22150f; --card:#2b1c15; --card2:#39261b; --line:#4e3221; --line2:#734a31; --text:#f7eee7; --text2:#e3d3c6; --muted:#c5b2a2; --accent:#fda668; --accent-ink:#241104; --accent-soft:rgba(253,166,104,.15); --glow:rgba(253,166,104,.10); --accent-line:rgba(253,166,104,.55); --paper:#f9eee2; --ink:#2b1b10; --ink2:#684c36; }
+.theme-sand { --bg:#13110c; --bg2:#1c1810; --card:#242014; --card2:#302a1b; --line:#403923; --line2:#605436; --text:#f4f0e4; --text2:#dcd5c5; --muted:#bdb5a1; --accent:#e8c66a; --accent-ink:#1d1500; --accent-soft:rgba(232,198,106,.15); --glow:rgba(232,198,106,.10); --accent-line:rgba(232,198,106,.55); --paper:#f6f0dc; --ink:#251e10; --ink2:#5e5136; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; min-height: 100%; }
@@ -66,6 +66,11 @@ em { font-style: normal; }
 .btn.two { flex-direction: column; gap: 1px; padding: 7px 14px; }
 .btn.two b { display: inline-flex; align-items: center; gap: 6px; }
 .btn.two small { font-weight: 400; color: var(--text2); line-height: 1.3; }
+/* 누른 동작이 방장 기기까지 다녀오는 동안의 표시 (금방 끝나면 보이지 않게 조금 늦게 나타난다) */
+.sending { pointer-events: none; }
+.sending::after { content: ""; flex: none; display: inline-block; box-sizing: border-box; width: 1.1em; height: 1.1em; margin-left: 8px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; opacity: 0; animation: rot .8s linear infinite, seen .1s .2s forwards; }
+.btn.big.sending, .btn.wide.sending { position: relative; }
+.btn.big.sending::after, .btn.wide.sending::after { position: absolute; right: 18px; top: calc(50% - .55em); margin: 0; }
 .link { display: inline-flex; align-items: center; min-height: 44px; background: none; border: 0; color: var(--accent); font-size: 1rem; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; padding: 4px 6px; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 46px; flex: none; background: none; border: 0; color: var(--text); padding: 0; border-radius: 12px; }
 .icon-btn:active { background: var(--card2); }
@@ -331,6 +336,8 @@ form.row .btn { flex: none; min-height: 56px; }
 .pcard { aspect-ratio: 5 / 7; border-radius: 16px; border: 2px solid var(--accent-line); background: var(--card2); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px; font-family: var(--serif); }
 .pcard .moon { width: 46%; height: auto; }
 .pcard.back.dim { opacity: .4; }
+.pcard.sending { transform: translateY(-8px); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+.pcard.sending::after { margin: 12px 0 0; font-size: 1.25rem; color: var(--accent); }
 button.pcard.back:active { transform: scale(.95); }
 .pcard.up { background: var(--paper); color: var(--ink); border-color: transparent; }
 .pcard.up b { font-size: 3rem; line-height: 1; }
@@ -520,6 +527,7 @@ button.pcard.back:active { transform: scale(.95); }
 .chat-msg.me .chat-bub { border-radius: 18px 18px 5px 18px; background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .chat-msg.wh .chat-bub { border: 2px dashed var(--accent); background: transparent; color: var(--text); }
 .chat-msg.wh .chat-who { color: var(--accent); }
+.chat-msg.out .chat-bub { opacity: .62; }
 .chat-t { font-size: .875rem; color: var(--muted); margin: 3px 6px 0; }
 .chat-compose { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; }
 .chat-compose select { min-height: 50px; padding: 8px 14px; }
@@ -539,6 +547,7 @@ form[data-form="friend"] input { margin-bottom: 10px; }
 .reader-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.85; padding: 20px max(20px, calc((100% - 720px) / 2)) calc(40px + env(safe-area-inset-bottom)); user-select: text; -webkit-user-select: text; }
 
 @keyframes rot { to { transform: rotate(360deg); } }
+@keyframes seen { to { opacity: 1; } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes down { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }

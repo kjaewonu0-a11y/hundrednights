@@ -386,9 +386,40 @@
   }
 
   // ----------------------------------------------------------------- actions
-  function act(m) {
-    if (IS_HOST) return hostAct('p0', m, null);
-    if (!wsSend(m)) toast('연결 중이에요. 잠시 후 다시 눌러 주세요.');
+  // 참가자의 동작은 방장 기기까지 갔다 와야 결과가 보인다(인터넷 방은 0.5~1초).
+  // 그동안 누른 단추에 '보내는 중' 표시를 하고, 같은 동작이 두 번 가지 않게 한다. 방장은 처리한 번호(ack)를 돌려준다.
+  var SENT_MS = 6000, actN = 0, sent = [], chatOut = [], chatLate = null, SRC_KEYS = ['c', 'l', 'i', 'pid'];
+  function act(m) {   // 보냈으면 true
+    if (S.view) { m.ph = S.view.phase; if (m.t === 'inv') m.pk = S.view.me.picks; }   // 누를 때 보고 있던 단계와 남은 기회
+    if (IS_HOST) return !staleAct('p0', m) && hostAct('p0', m, null);
+    var now = Date.now(), quiet = m.t === 'chat' || m.t === 'played' || m.t === 'fcode';
+    var key = m.t + '|' + (m.t === 'pub' || m.t === 'show' || m.t === 'give' ? m.c + '|' + (m.to || '') : '');
+    if (!quiet && sent.some(function (s) { return s.key === key && now - s.at < SENT_MS; })) return false;
+    m.n = actN = Math.max(actN + 1, now);
+    if (!wsSend(m)) { toast('연결 중이에요. 잠시 후 다시 눌러 주세요.'); return false; }
+    if (!quiet) { sent.push({ key: key, n: m.n, at: now, src: S.src }); markSent(); setTimeout(sentLate, SENT_MS + 50); }
+    return true;
+  }
+  function gotAck(n) {   // 예전 버전 방장은 번호를 주지 않으니, 화면이 새로 오면 답이 온 것으로 본다
+    var a = typeof n === 'number' ? n : Infinity;
+    if (sent.length) sent = sent.filter(function (s) { return s.n > a; });
+  }
+  function sentLate() {
+    var now = Date.now(), n = sent.length;
+    sent = sent.filter(function (s) { return now - s.at < SENT_MS; });
+    if (sent.length === n) return;
+    markSent();
+    toast('방장 기기에서 답이 없어요. 한 번 더 눌러 주세요.');
+  }
+  function markSent() {
+    var on = [], i, was = document.querySelectorAll('.sending');
+    sent.forEach(function (s) {
+      if (!s.src) return;
+      var els = document.querySelectorAll('[data-act="' + s.src.act + '"]');
+      for (i = 0; i < els.length; i++) if (SRC_KEYS.every(function (k) { return (els[i].getAttribute('data-' + k) || '') === s.src[k]; })) on.push(els[i]);
+    });
+    for (i = 0; i < was.length; i++) if (on.indexOf(was[i]) < 0) { was[i].classList.remove('sending'); was[i].removeAttribute('aria-busy'); }
+    on.forEach(function (el) { el.classList.add('sending'); el.setAttribute('aria-busy', 'true'); });
   }
 
   // ================================================================= LAUNCHER (inside the app)
@@ -722,7 +753,7 @@
       case 'kicked': S.screen = 'kicked'; S.stopped = true; render(); break;
       case 'replaced': S.screen = 'replaced'; S.stopped = true; render(); break;
       case 'closed': S.screen = 'closedRoom'; S.stopped = true; render(); break;
-      case 'err': toast(m.msg || '할 수 없는 동작이에요.'); break;
+      case 'err': if (typeof m.n === 'number') { gotAck(m.n); markSent(); chatBack(m.n); } toast(m.msg || '할 수 없는 동작이에요.'); break;
       default: onPrivate(m);
     }
   }
@@ -748,7 +779,7 @@
     }
     S.me = lsGet('tn.me') || {};
     if (!S.me.token) { S.me.token = rid(16); lsSet('tn.me', S.me); }
-    H = { engine: new E.Engine(SC), ws: null, c2p: {}, p2c: {}, ready: false, saveTimer: null };
+    H = { engine: new E.Engine(SC), ws: null, c2p: {}, p2c: {}, ack: {}, ready: false, saveTimer: null };
     var saved = lsGet('tn.host');
     if (saved && H.engine.load(saved)) {
       H.engine.s.players.forEach(function (p) { if (!p.host) p.on = false; });
@@ -849,7 +880,16 @@
     }
     var pid = H.c2p[id];
     if (!pid) { hostTo(id, { t: 'who' }); return; }
+    if (typeof m.n === 'number') H.ack[pid] = m.n;
+    if (staleAct(pid, m)) { hostSync(); return; }
     hostAct(pid, m, id);
+  }
+  // 느린 인터넷에서 단계나 차례가 넘어간 뒤에 도착한 동작은 버린다 (두 번 누른 '준비'가 다음 단계까지 넘기지 않게)
+  var PH_ACTS = ['ready', 'skip', 'pick', 'randpick', 'draw', 'inv', 'stopinv', 'tskip', 'vote'];
+  function staleAct(pid, m) {
+    var s = H.engine.s;
+    if (typeof m.ph !== 'string' || PH_ACTS.indexOf(m.t) < 0) return false;
+    return m.ph !== s.phase || (m.t === 'inv' && typeof m.pk === 'number' && m.pk !== (s.picks[pid] || 0));
   }
 
   function bind(conn, pid) {
@@ -867,7 +907,7 @@
     var r = H.engine.act(pid, m) || {};
     if (r.err) {
       if (pid === 'p0') toast(r.err);
-      else if (conn) hostTo(conn, { t: 'err', msg: r.err });
+      else if (conn) hostTo(conn, { t: 'err', msg: r.err, n: m.n });
     }
     if (r.kicked) {
       var c = H.p2c[r.kicked];
@@ -879,6 +919,7 @@
       }
     }
     hostSync();
+    return !r.err;
   }
 
   var syncQueued = false;
@@ -894,7 +935,7 @@
     eng.s.players.forEach(function (p) {
       if (p.host) return;
       var c = H.p2c[p.pid];
-      if (c) { var pv = eng.viewFor(p.pid); pv.hv = APP_VER; pv.hd = DATA_VER; hostTo(c, pv); }
+      if (c) { var pv = eng.viewFor(p.pid); pv.hv = APP_VER; pv.hd = DATA_VER; pv.ack = H.ack[p.pid] || 0; hostTo(c, pv); }
     });
     out.forEach(function (o) {
       if (o[0] === 'p0') return;
@@ -1053,6 +1094,8 @@
       prev = null;
     }
     if (!prev || prev.seq !== v.seq) onPhaseChange(prev, v);
+    gotAck(v.ack);
+    if (S.flipWait && v.draw && v.draw.mine != null) { S.flipSlot = v.draw.mine; S.flipUntil = Date.now() + 700; S.flipWait = false; }
     if (v.phase === 'result' || v.phase === 'end') markPlayed(v.sid);   // 방장만이 아니라 함께한 모두의 기기에 남긴다
     render();
     chatOnView(v);
@@ -1153,7 +1196,7 @@
       case 'friends': mount(screenFriends()); break;
       case 'setup': mount(screenSetup()); break;
       case 'resume': mount(screenResume()); break;
-      case 'connecting': mount(WEB ? screenMsg('방 ' + JOIN_CODE + ' 찾는 중…', findText(), true, homeBtn()) : screenMsg('연결 중…', '방장 폰에 연결하고 있어요.', true)); break;
+      case 'connecting': mount(WEB ? screenMsg(S.conn === 'open' ? '방에 들어가는 중…' : '방 ' + JOIN_CODE + ' 찾는 중…', S.conn === 'open' ? '방장 기기에 연결했어요.' : findText(), true, homeBtn()) : screenMsg('연결 중…', '방장 폰에 연결하고 있어요.', true)); break;
       case 'wait': mount(screenMsg('잠시만요', '방장이 방을 준비하고 있어요. 준비되면 자동으로 들어가요.', true)); break;
       case 'name': mount(screenName()); break;
       case 'takeover': mount(screenTakeover()); break;
@@ -1167,6 +1210,7 @@
     }
     if (S.screen === 'game' && S.view && S.view.phase === 'lobby' && !S.tutAuto && !lsGet('tn.tut')) { S.tutAuto = true; openTutorial(); }
     friendsBoot();
+    if (!IS_HOST) markSent();
   }
 
   function homeBtn() { return IN_APP || WEB ? '<button class="btn ghost big" data-act="go-home">처음 화면으로</button>' : ''; }
@@ -1396,13 +1440,31 @@
   function chatTime(t) { var d = new Date(t - (S.offset || 0)); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function chatItemsHtml(v) {
     var me = v.me.pid, list = chatList(v);
-    if (!list.length) return '<p class="chat-empty">아직 메시지가 없어요. 토론하면서 떠오른 질문이나 메모를 남겨 보세요.<br>받는 사람을 고르면 그 사람에게만 보이는 귓속말이 돼요.</p>';
+    if (!list.length && !chatOut.length) return '<p class="chat-empty">아직 메시지가 없어요. 토론하면서 떠오른 질문이나 메모를 남겨 보세요.<br>받는 사람을 고르면 그 사람에게만 보이는 귓속말이 돼요.</p>';
     return list.map(function (c) {
       var mine = c.f === me, wh = !!c.to;
       var head = mine ? (wh ? '→ ' + esc(who(c.to)) + '에게 귓속말' : '') : esc(who(c.f)) + (wh ? ' · 나에게 귓속말' : '');
       return '<div class="chat-msg' + (mine ? ' me' : '') + (wh ? ' wh' : '') + '">' + (head ? '<div class="chat-who">' + head + '</div>' : '') +
         '<div class="chat-bub">' + esc(c.x).replace(/\n/g, '<br>') + '</div><div class="chat-t">' + chatTime(c.t) + '</div></div>';
+    }).join('') + chatOut.map(function (c) {
+      return '<div class="chat-msg me out' + (c.to ? ' wh' : '') + '">' + (c.to ? '<div class="chat-who">→ ' + esc(who(c.to)) + '에게 귓속말</div>' : '') +
+        '<div class="chat-bub">' + esc(c.x).replace(/\n/g, '<br>') + '</div><div class="chat-t">보내는 중</div></div>';
     }).join('');
+  }
+  function chatDraw(v, down) {
+    var l = chatOpenEl();
+    if (!l) return;
+    var near = down || l.scrollHeight - l.scrollTop - l.clientHeight < 80;
+    l.innerHTML = chatItemsHtml(v);
+    if (near) l.scrollTop = l.scrollHeight;
+  }
+  function chatBack(n) {   // 가지 못한 글은 입력 칸에 돌려놓는다
+    var c = chatOut.filter(function (x) { return x.n === n; })[0], inp = document.getElementById('chat-in');
+    if (!c) return false;
+    chatOut = chatOut.filter(function (x) { return x !== c; });
+    if (inp && !inp.value) inp.value = c.x;
+    if (S.view) chatDraw(S.view);
+    return true;
   }
   function chatToOptions(v) {
     var opts = '<option value="">모두에게</option>';
@@ -1435,14 +1497,26 @@
     var x = inp.value.trim();
     if (!x) { inp.focus(); return; }
     S.chatTo = sel ? sel.value : '';
-    act({ t: 'chat', x: x, to: S.chatTo || null });
+    var m = { t: 'chat', x: x, to: S.chatTo || null };
+    if (!act(m)) return;   // 보내지 못했으면 쓴 글을 그대로 둔다
+    if (!IS_HOST) {
+      chatOut.push({ n: m.n, x: x, to: m.to });
+      chatDraw(S.view, true);
+      setTimeout(function () { if (chatBack(m.n)) { chatLate = { n: m.n, x: x }; toast('메시지를 보내지 못했어요. 다시 보내 주세요.'); } }, SENT_MS);
+    }
     inp.value = '';
     inp.style.height = '';
     inp.focus();
   }
   // Called on every view: refresh an open chat, otherwise toast new messages from others.
   function chatOnView(v) {
-    var list = chatList(v), last = list.length ? list[list.length - 1].i : 0;
+    var list = chatList(v), last = list.length ? list[list.length - 1].i : 0, outN = chatOut.length;
+    if (chatLate && v.ack >= chatLate.n) {   // 못 간 줄 알았던 글이 뒤늦게 도착했으면 입력 칸에 돌려놓은 글을 지운다
+      var li = document.getElementById('chat-in');
+      if (li && li.value === chatLate.x && list.some(function (x) { return x.f === v.me.pid && x.x === chatLate.x; })) li.value = '';
+      chatLate = null;
+    }
+    if (outN) chatOut = chatOut.filter(function (c) { return typeof v.ack === 'number' ? c.n > v.ack : !list.some(function (x) { return x.f === v.me.pid && x.x === c.x; }); });
     if (S.chatGid !== v.gid) {   // first view of this room: restore what was already read, no toasts for history
       var cont = S.chatGid && (S.chatRead || 0) <= last && list.length && v.phase === 'lobby';   // 같은 방에서 새 판
       S.chatGid = v.gid;
@@ -1452,12 +1526,7 @@
     }
     var l = chatOpenEl();
     if (l) {
-      if (l.__n !== last) {
-        var nearEnd = l.scrollHeight - l.scrollTop - l.clientHeight < 80;
-        l.innerHTML = chatItemsHtml(v);
-        l.__n = last;
-        if (nearEnd) l.scrollTop = l.scrollHeight;
-      }
+      if (l.__n !== last || outN !== chatOut.length) { l.__n = last; chatDraw(v); }
       chatMarkRead(v);
       patch('#g-bar', headerHtml(v));   // 창을 열어 둔 채 받은 메시지는 읽은 것이니 숫자를 지운다
       var sel = document.getElementById('chat-to');
@@ -2164,7 +2233,7 @@
     var x = /^<(h3|section)/.test(html) && html.indexOf('data-act="ok"') < 0 ? '<button class="icon-btn m-x" data-act="modal-close" aria-label="닫기">' + ic('x', 26) + '</button>' : '';
     wrap.innerHTML = '<div class="modal-bg" data-act="modal-close"></div><div class="sheet-m" role="dialog">' + x + html + '</div>';
     root.appendChild(wrap);
-    var m = { el: wrap, onOk: null, onTarget: null };
+    var m = { el: wrap, onOk: null, onTarget: null, at: Date.now() };
     modals.push(m);
     requestAnimationFrame(function () { wrap.classList.add('in'); });
     return m;
@@ -2275,6 +2344,8 @@
     var el = e.target.closest ? e.target.closest('[data-act]') : null;
     if (!el || el.disabled) return;
     var a = el.getAttribute('data-act'), d = el.dataset, v = S.view, top = modals[modals.length - 1];
+    if (e.isTrusted && top && Date.now() - top.at < 300 && el.closest('.modal')) return;   // 창이 막 뜬 순간의 탭은 그 전에 있던 것을 누른 것이다 (두 번 누르기 포함)
+    if (a !== 'ok' && a !== 'target' && a !== 'modal-close') { S.src = { act: a }; SRC_KEYS.forEach(function (k) { S.src[k] = el.getAttribute('data-' + k) || ''; }); }
     switch (a) {
       case 'host': startHosting(); break;
       case 'join': openJoin(); break;
@@ -2305,11 +2376,14 @@
       case 'setup-n': S.setupCount = +d.n; if (!S.setupSid || SC[S.setupSid].players !== +d.n) S.setupSid = firstUnplayed(+d.n); render(); break;
       case 'resume': hostResume(); break;
       case 'new-instead': confirmBox('새 게임을 만들까요?', '진행 중이던 게임 기록은 사라져요.', '새 게임', hostNewInstead, true); break;
-      case 'takeover': wsSend({ t: 'takeover', pid: d.pid, token: S.me.token }); break;
+      case 'takeover': if (wsSend({ t: 'takeover', pid: d.pid, token: S.me.token })) { S.screen = 'connecting'; render(); } else toast('연결 중이에요. 잠시 후 다시 눌러 주세요.'); break;
       case 'tab': S.tab = d.tab; if (d.ct) S.clueTab = d.ct; render(); break;
       case 'ctab': S.clueTab = d.t; render(); break;
       case 'etab': S.endTab = d.t; render(); break;
-      case 'ready': act({ t: 'ready', on: !v.me.ready }); break;
+      case 'ready':
+        if (v.me.ready && Date.now() - (S.readyAt || 0) < 700) break;   // 두 번 누른 것은 취소로 보지 않는다
+        if (act({ t: 'ready', on: !v.me.ready }) && !v.me.ready) S.readyAt = Date.now();
+        break;
       case 'who-ready':
         openModal('<h3>누가 준비했나요?</h3><ul class="plist">' + v.players.map(function (p) {
           return '<li>' + face(p.cid, p.name, p.on ? 'on' : 'off') + '<span class="p-b"><b class="pname">' + esc(p.name) + '</b><small>' + (p.on ? esc((chOf(p.cid) || {}).name || '') : '연결이 끊겼어요') + '</small></span>' + (p.ready ? '<span class="ok">' + ic('check', 22) + '준비</span>' : '<span class="muted">아직이에요</span>') + '</li>';
@@ -2321,7 +2395,7 @@
       case 'pick': act({ t: 'pick', c: d.c }); break;
       case 'randpick': act({ t: 'randpick' }); break;
       case 'inv': act({ t: 'inv', l: d.l }); break;
-      case 'draw': S.flipSlot = Number(d.i); S.flipUntil = Date.now() + 700; vibrate(40); act({ t: 'draw', i: Number(d.i) }); break;
+      case 'draw': S.flipWait = true; vibrate(40); act({ t: 'draw', i: Number(d.i) }); break;
       case 'stopinv': confirmStopInv(); break;
       case 'tskip': act({ t: 'tskip' }); break;
       case 'clue': openClue(d.c, { list: d.l ? clueIds(v, d.l) : null }); break;
@@ -2348,11 +2422,11 @@
       case 'read-modal': readModal(); break;
       case 'read-page': openReader(d.title || '자세히 읽기', plainText(document.querySelector(d.sel || '#app'))); break;
       case 'pub':
-        confirmBox('모두에게 공개할까요?', '모두가 이 단서를 볼 수 있게 돼요. 공개한 뒤에는 되돌릴 수 없어요.', '공개하기', function () { closeAllModals(); act({ t: 'pub', c: d.c }); });
+        confirmBox('모두에게 공개할까요?', '모두가 이 단서를 볼 수 있게 돼요. 공개한 뒤에는 되돌릴 수 없어요.', '공개하기', function () { closeAllModals(); if (act({ t: 'pub', c: d.c })) toast('모두에게 공개했어요.'); });
         break;
-      case 'show': chooseTarget('누구에게 보여줄까요?', function (pid) { closeAllModals(); act({ t: 'show', c: d.c, to: pid }); toast(whoShort(pid) + '에게 보여줬어요.'); }, '그 사람도 내용을 알게 돼요. 단서는 계속 내가 가져요.'); break;
+      case 'show': chooseTarget('누구에게 보여줄까요?', function (pid) { closeAllModals(); if (act({ t: 'show', c: d.c, to: pid })) toast(whoShort(pid) + '에게 보여줬어요.'); }, '그 사람도 내용을 알게 돼요. 단서는 계속 내가 가져요.'); break;
       case 'give': chooseTarget('누구에게 건네줄까요?', function (pid) {
-        confirmBox(whoShort(pid) + '에게 건네줄까요?', '건네준 단서는 그 사람의 것이 돼요. 나는 내용을 계속 볼 수 있어요.', '건네주기', function () { closeAllModals(); act({ t: 'give', c: d.c, to: pid }); });
+        confirmBox(whoShort(pid) + '에게 건네줄까요?', '건네준 단서는 그 사람의 것이 돼요. 나는 내용을 계속 볼 수 있어요.', '건네주기', function () { closeAllModals(); if (act({ t: 'give', c: d.c, to: pid })) toast(whoShort(pid) + '에게 건네줬어요.'); });
       }, '단서가 그 사람의 것이 돼요. 나는 내용을 계속 볼 수 있어요.'); break;
       case 'target': if (top && top.onTarget) top.onTarget(d.pid); break;
       case 'ok': if (top && top.onOk) { var cb = top.onOk; closeModal(); cb(); } break;
