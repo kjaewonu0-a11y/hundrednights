@@ -129,7 +129,7 @@
       if ((type >> 1) & 3) p += 2;
       if (p >= body.length) return;   // 빈 메시지 = 지워진 방 정보
       var payload = body.slice(p);
-      this.handlers.forEach(function (h) { try { h(topic, payload); } catch (e) { if (root.console) console.error(e); } });
+      this.handlers.forEach(function (h) { try { h(topic, payload); } catch (e) { report(e); } });
     }
   };
   MQ.prototype.close = function () {
@@ -182,86 +182,117 @@
     }, function () { return null; });
   };
   // 받은 순서대로 풀어서 넘겨준다
+  // 화면 쪽에서 난 오류를 삼키지 않는다: 다음 메시지는 계속 처리하되, 오류는 콘솔과 시험에 드러나게 한다
+  function report(e) { setTimeout(function () { throw e; }, 0); }
   function orderedOpener(room, cb) {
     var q = Promise.resolve();
     return function (topic, payload) {
       var p = room.open(payload);
-      q = q.then(function () { return p; }).then(function (m) { if (m) cb(topic, m); }).catch(function () { /* ignore */ });
+      q = q.then(function () { return p; }).then(function (m) { if (m) { try { cb(topic, m); } catch (e) { report(e); } } }, function () { /* 못 푸는 메시지는 버린다 */ });
     };
   }
-  function pub(mq, room, topic, obj, retain) { room.seal(obj).then(function (b) { mq.pubRaw(topic, b, retain); }); }
-
-  function connectAny() {
-    return new Promise(function (res, rej) {
-      var left = BROKERS.length, won = null;
-      BROKERS.forEach(function (u) {
-        var m = new MQ(u);
-        m.connect().then(function () { if (won) return m.close(); won = m; res(m); }, function () { if (--left === 0 && !won) rej(new Error('none')); });
-      });
-    });
-  }
+  function pub(mq, room, topic, obj, retain) { pubAll([mq], room, topic, obj, retain); }
+  function pubAll(mqs, room, topic, obj, retain) { room.seal(obj).then(function (b) { mqs.forEach(function (m) { m.pubRaw(topic, b, retain); }); }); }
 
   // ---------------------------------------------------------------- 방장 쪽 소켓
-  var DROP_MS = 20000;
+  // 방장은 닿는 중계 서버 모두에 붙어 있는다. 한 곳이 멈추거나, 참가자 쪽 인터넷에서 한 곳이 막혀 있어도 방이 이어진다.
+  // 참가자는 한 곳만 쓰므로, 그 사람이 최근에 쓴 서버로만 답을 보낸다.
+  var DROP_MS = 20000, VIA_MS = 12000;
+  var HOST_ID = rid(12), HOST_T0 = Date.now();   // 같은 방을 두 창에서 열었을 때 나중에 연 창이 이어받는다
   function HostSocket(code) {
     var self = this;
     this.readyState = 0; this.onopen = this.onmessage = this.onclose = this.onerror = null;
-    this.room = new Room(code); this.conns = {}; this.mq = null; this.lastTick = Date.now(); this.lastInfo = null; this.infoAt = 0;
-    this.room.ready.then(function () { return connectAny(); }).then(function (mq) {
-      if (self.readyState === 3) { mq.close(); return; }
-      self.mq = mq;
+    this.room = new Room(code); this.conns = {}; this.mqs = []; this.lastTick = Date.now(); this.lastInfo = null; this.infoAt = 0;
+    this.up = false; this.lastB = 0; this.claimAt = 0;
+    this.room.ready.then(function () {
+      if (self.readyState === 3) return;
       var r = self.room;
-      mq.handlers.push(orderedOpener(r, function (t, m) { if (t === r.base + '/h') self.onPeer(m); }));
-      mq.sub(r.base + '/h');
-      mq.onstate = function (st) { if (root.TNOnline.onstate) root.TNOnline.onstate(st); };
-      mq.onup = function () { self.grace(); self.announce(true); };
-      self.readyState = 1;
+      BROKERS.forEach(function (u) {
+        var m = new MQ(u);
+        self.mqs.push(m);
+        m.handlers.push(orderedOpener(r, function (t, msg) { if (t === r.base + '/h') self.onPeer(msg, m); }));
+        m.sub(r.base + '/h');
+        m.onstate = function () { self.changed(); };
+        m.onup = function () { self.opened(m); };
+        m.connect().then(function () { self.opened(m); }, function () { if (self.readyState !== 3) m.revive(); });
+      });
       self.timer = setInterval(function () { self.tick(); }, 3000);
-      if (self.onopen) self.onopen({});
-    }, function () {
-      self.readyState = 3;
-      if (self.onclose) self.onclose({ code: 1006 });
     });
   }
+  HostSocket.prototype.live = function () { return this.mqs.filter(function (m) { return m.open; }); };
+  HostSocket.prototype.opened = function (m) {
+    if (this.readyState === 3) { m.close(); return; }
+    this.grace();
+    this.claim([m]);
+    if (this.readyState === 0) { this.readyState = 1; this.up = true; if (this.onopen) this.onopen({}); }
+    this.announce(true, [m]);
+    this.changed();
+  };
+  HostSocket.prototype.changed = function () {   // 하나라도 붙어 있으면 연결된 것
+    var up = this.live().length > 0;
+    if (up === this.up || this.readyState !== 1) return;
+    this.up = up;
+    if (root.TNOnline.onstate) root.TNOnline.onstate(up ? 'up' : 'down');
+  };
+  HostSocket.prototype.claim = function (mqs) { this.claimAt = Date.now(); pubAll(mqs, this.room, this.room.base + '/h', { k: 'H', h: HOST_ID, ts: HOST_T0 }); };
   HostSocket.prototype.emit = function (s) { if (this.onmessage) this.onmessage({ data: s }); };
-  HostSocket.prototype.onPeer = function (m) {
-    if (!m || typeof m.c !== 'string' || m.c.length > 40) return;
-    var c = m.c, known = this.conns[c];
+  HostSocket.prototype.onPeer = function (m, mq) {
+    if (this.readyState !== 1 || !m) return;
+    if (m.k === 'H') {   // 같은 방을 연 다른 창
+      if (m.h === HOST_ID || typeof m.ts !== 'number') return;
+      if (m.ts > HOST_T0 || (m.ts === HOST_T0 && String(m.h) > HOST_ID)) { this.close(false); if (root.TNOnline.onstate) root.TNOnline.onstate('taken'); }
+      else if (Date.now() - this.claimAt > 1500) this.claim(this.live());
+      return;
+    }
+    if (typeof m.c !== 'string' || !m.c || m.c.length > 40 || /[|]/.test(m.c)) return;
+    var c = m.c, now = Date.now(), known = this.conns[c];
     if (m.k === 'X') { if (known) { delete this.conns[c]; this.emit('L' + c + '|'); } return; }
-    if (!known) { this.conns[c] = { seen: Date.now() }; this.emit('J' + c + '|'); if (m.k === 'J' || m.k === 'P') return; }
-    else this.conns[c].seen = Date.now();
-    if (m.k === 'J') this.emit('J' + c + '|');
+    if (!known) known = this.conns[c] = { seen: now, via: [], hb: now };
+    var fresh = !known.told; known.told = true;
+    known.seen = now;
+    known.via = known.via.filter(function (v) { return v.m !== mq && now - v.t < VIA_MS; }); known.via.unshift({ m: mq, t: now });
+    if (fresh) { known.j = now; this.emit('J' + c + '|'); if (m.k === 'J' || m.k === 'P') return; }
+    if (m.k === 'J') { if (now - (known.j || 0) > 700) { known.j = now; this.emit('J' + c + '|'); } }   // 중계 서버 세 곳으로 한꺼번에 온 같은 인사는 한 번만
     else if (m.k === 'M' && typeof m.d === 'string') this.emit('M' + c + '|' + m.d);
+    else if (m.k === 'P' && now - this.lastB > 6000 && now - known.hb > 3500) {
+      // 방장 화면이 다른 창에 가려지면 브라우저가 타이머를 늦춘다. 그동안에도 참가자가 끊겼다고 여기지 않게 바로 답한다.
+      known.hb = now;
+      this.send('T' + c + '|{"t":"hb","now":' + now + '}');
+    }
   };
   HostSocket.prototype.grace = function () { var now = Date.now(); for (var c in this.conns) this.conns[c].seen = now; };
   HostSocket.prototype.tick = function () {
     var now = Date.now(), gap = now - this.lastTick; this.lastTick = now;
-    if (gap > 8000) { this.grace(); if (this.mq) this.mq.check(); return; }   // 방장 화면이 멈췄다가 돌아옴: 참가자를 내보내지 않음
-    for (var c in this.conns) if (now - this.conns[c].seen > DROP_MS) { delete this.conns[c]; this.emit('L' + c + '|'); }
+    if (gap > 8000) { this.grace(); this.mqs.forEach(function (m) { m.check(); }); }   // 방장 화면이 멈췄다가 돌아옴: 참가자를 내보내지 않음
+    else for (var c in this.conns) if (now - this.conns[c].seen > DROP_MS) { delete this.conns[c]; this.emit('L' + c + '|'); }
     if (now - this.infoAt > 60000) this.announce(true);
   };
-  HostSocket.prototype.announce = function (force) {
-    if (!this.mq || (!force && !this.lastInfo)) return;
-    this.infoAt = Date.now();
-    pub(this.mq, this.room, this.room.base + '/info', { k: 'I', d: this.lastInfo || '{}', ts: Date.now() }, true);
+  HostSocket.prototype.announce = function (force, only) {
+    var to = only || this.live();
+    if (!to.length || (!force && !this.lastInfo)) return;
+    if (!only) this.infoAt = Date.now();
+    pubAll(to, this.room, this.room.base + '/info', { k: 'I', d: this.lastInfo || '{}', ts: Date.now() }, true);
   };
   HostSocket.prototype.send = function (s) {
-    if (this.readyState !== 1 || !this.mq) return;
+    if (this.readyState !== 1) return;
     var bar = s.indexOf('|'); if (bar < 0) return;
-    var kind = s.charAt(0), id = s.slice(1, bar), rest = s.slice(bar + 1), r = this.room;
-    if (kind === 'T') pub(this.mq, r, r.base + '/c/' + id, { k: 'M', d: rest });
-    else if (kind === 'B') pub(this.mq, r, r.base + '/b', { k: 'M', d: rest });
-    else if (kind === 'K') { pub(this.mq, r, r.base + '/c/' + id, { k: 'K' }); delete this.conns[id]; }
+    var kind = s.charAt(0), id = s.slice(1, bar), rest = s.slice(bar + 1), r = this.room, live = this.live(), to = live, k = this.conns[id];
+    if ((kind === 'T' || kind === 'K') && k) {
+      var now = Date.now(), v = k.via.filter(function (x, i) { return x.m.open && (i === 0 || now - x.t < VIA_MS); }).map(function (x) { return x.m; });
+      if (v.length) to = v;
+    }
+    if (kind === 'T') pubAll(to, r, r.base + '/c/' + id, { k: 'M', d: rest });
+    else if (kind === 'B') { this.lastB = Date.now(); pubAll(live, r, r.base + '/b', { k: 'M', d: rest }); }
+    else if (kind === 'K') { pubAll(to, r, r.base + '/c/' + id, { k: 'K' }); delete this.conns[id]; }
     else if (kind === 'I') { var changed = rest !== this.lastInfo; this.lastInfo = rest; if (changed) this.announce(true); }
   };
   HostSocket.prototype.close = function (closing) {
     var self = this;
     if (this.readyState === 3) return;
     this.readyState = 3; clearInterval(this.timer);
-    if (this.mq) {
-      if (closing) this.mq.unretain(this.room.base + '/info');
-      var mq = this.mq; setTimeout(function () { mq.close(); }, 400);
-    }
+    var mqs = this.mqs, topic = this.room.base + '/info';
+    if (closing) mqs.forEach(function (m) { m.unretain(topic); });
+    setTimeout(function () { mqs.forEach(function (m) { m.close(); }); }, 400);
     setTimeout(function () { if (self.onclose) self.onclose({ code: 1000 }); }, 0);
   };
 
@@ -317,7 +348,11 @@
     this.mq = mq;
     mq.handlers = [orderedOpener(r, function (t, m) { if (t === me || t === r.base + '/b') self.deliver(m); })];
     mq.sub(me); mq.sub(r.base + '/b');
-    mq.onup = function () { pub(mq, r, r.base + '/h', { c: self.cid, k: 'J' }); };
+    mq.onup = function () { clearTimeout(self.downT); pub(mq, r, r.base + '/h', { c: self.cid, k: 'J' }); };
+    mq.onstate = function (st) {   // 5초 안에 다시 붙지 못하면 다른 중계 서버에서 방을 다시 찾는다
+      clearTimeout(self.downT);
+      if (st === 'down') self.downT = setTimeout(function () { if (self.readyState === 1 && !mq.open) self.fail(); }, 5000);
+    };
     this.ping = setInterval(function () { if (self.readyState === 1) pub(mq, r, r.base + '/h', { c: self.cid, k: 'P' }); }, 4000);
   };
   ClientSocket.prototype.deliver = function (m) {
@@ -329,11 +364,17 @@
     if (this.readyState !== 1) return;
     pub(this.mq, this.room, this.room.base + '/h', { c: this.cid, k: 'M', d: String(s) });
   };
+  ClientSocket.prototype.fail = function () {
+    if (this.dead) return;
+    this.dead = true; this.readyState = 3; clearInterval(this.ping); clearTimeout(this.downT);
+    if (this.mq) this.mq.close();
+    if (this.onclose) this.onclose({ code: 1006 });
+  };
   ClientSocket.prototype.close = function () {
     var self = this;
     if (this.readyState === 3 && this.dead) return;
     var was = this.readyState;
-    this.dead = true; this.readyState = 3; clearInterval(this.ping);
+    this.dead = true; this.readyState = 3; clearInterval(this.ping); clearTimeout(this.downT);
     if (this.mq) {
       var mq = this.mq, r = this.room;
       if (was === 1) pub(mq, r, r.base + '/h', { c: this.cid, k: 'X' });
@@ -359,7 +400,7 @@
         m.handlers.push(orderedOpener(room, function (t, msg) {
           if (t !== topic || !msg || !msg.id || self.seen[msg.id]) return;
           self.seen[msg.id] = 1;
-          try { cb(msg); } catch (e) { if (root.console) console.error(e); }
+          try { cb(msg); } catch (e) { report(e); }
         }));
         m.sub(topic);
         m.connect().catch(function () { if (!self.stopped) m.revive(); });
@@ -388,6 +429,7 @@
 
   // ---------------------------------------------------------------- 밖으로 내보내는 것
   root.TNOnline = {
+    version: '2.0',
     brokers: BROKERS,
     _live: LIVE,   // 시험용
     newCode: function () { var a = new Uint32Array(6), s = ''; crypto.getRandomValues(a); for (var i = 0; i < 6; i++) s += CODE_ABC[a[i] % CODE_ABC.length]; return s; },
@@ -399,7 +441,7 @@
     sendFriend: sendFriend,
     hostSocket: function (code) { return new HostSocket(code); },
     clientSocket: function (code, opts) { return new ClientSocket(code, opts); },
-    onstate: null,   // 방장 연결 상태 알림('down'/'up')
+    onstate: null,   // 방장 연결 상태 알림('down'/'up'/'taken' = 다른 창이 이 방을 이어받음)
     onfind: null     // 참가자 방 찾기 결과('net'/'away'/'none'/'waiting')
   };
 })(window);

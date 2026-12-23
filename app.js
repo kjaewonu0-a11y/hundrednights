@@ -21,6 +21,13 @@
   var WEB = !!window.TNOnline && ((ON_HTTP && !IN_APP && (location.protocol === 'https:' || QS.web === '1')) || APP_NET);
   var JOIN_CODE = WEB && !IS_HOST ? validCode(HASH.join) : '';
   var ROOM_CODE = WEB && IS_HOST ? (validCode(HASH.room) || validCode(lsGet('tn.room'))) : '';
+  var APP_VER = '2.0', APP_CODE = 10;
+  // 사건 글은 각자 기기에 든 것을 쓰므로, 방장과 판이 다르면 서로 다른 글이 보인다. 그래서 데이터의 지문을 주고받아 알려 준다.
+  var DATA_VER = (function (t) { var h = 0x811c9dc5; for (var i = 0; i < t.length; i += 7) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) + t.length.toString(36); })(window.TN_DATA || '');
+  // 배포 직후에는 브라우저가 옛 파일과 새 파일을 섞어 받을 수 있다. 그럴 땐 한 번만 다시 연다.
+  if (!IN_APP && (E.VERSION !== APP_VER || (window.TNOnline && window.TNOnline.version !== APP_VER))) {
+    try { if (sessionStorage.getItem('tn.mix') !== APP_VER) { sessionStorage.setItem('tn.mix', APP_VER); location.reload(); return; } } catch (e) { /* ignore */ }
+  }
   var DATA = decodeData(window.TN_DATA);
   var SC = DATA.scenarios;
   var ORDER = DATA.order;
@@ -29,17 +36,8 @@
   var DEFAULT_PORT = 8730;
   var CLUE_PHASES = { intro: 1, inv1: 1, disc1: 1, event: 1, inv2: 1, disc2: 1 };
   var READY_LABEL = {
-    lobby: '준비 완료', prologue: '다 읽었어요', select: '이 캐릭터로 확정', brief: '숙지 완료', intro: '소개 끝',
-    inv1: '조사 끝', disc1: '토론 끝', event: '확인했어요', inv2: '조사 끝', disc2: '투표로 넘어가기', result: '진상 보기'
-  };
-  var READY_HINT = {
-    lobby: '모두 모이면 각자 준비를 눌러요',
-    prologue: '모두 읽으면 캐릭터를 고르러 가요',
-    select: '모두 확정하면 각자 캐릭터 정보를 받아요',
-    brief: '다른 사람에게 화면을 보여주지 마세요',
-    intro: '모두 소개를 마치면 조사를 시작해요',
-    inv1: '모든 조사 차례가 끝나면 토론해요', disc1: '모두 동의하면 다음으로', event: '모두 읽으면 2차 조사',
-    inv2: '모든 조사 차례가 끝나면 최종 토론', disc2: '모두 준비되면 투표가 시작돼요', result: '모두 준비되면 진상이 공개돼요'
+    lobby: '준비됐어요', prologue: '다 읽었어요', select: '이 캐릭터로 정할게요', brief: '다 읽었어요', intro: '소개를 마쳤어요',
+    inv1: '조사를 마쳤어요', disc1: '토론을 마쳤어요', event: '확인했어요', inv2: '조사를 마쳤어요', disc2: '투표하러 가기', result: '사건의 진상 보기'
   };
 
   // ----------------------------------------------------------------- utils
@@ -138,7 +136,7 @@
     var f = S.find;
     if (!f) return '방장에게 연결하고 있어요.';
     if (f.st === 'net') return '중계 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요. 계속 다시 시도하고 있어요.';
-    if (f.st === 'none') return '방 ' + JOIN_CODE + '을(를) 찾지 못했어요. 코드가 맞는지, 방장이 방 화면을 켜 두었는지 확인해 주세요. 계속 다시 시도하고 있어요.';
+    if (f.st === 'none') return '방 코드 ' + JOIN_CODE + '인 방을 찾지 못했어요. 코드가 맞는지, 방장이 방 화면을 켜 두었는지 확인해 주세요. 계속 다시 시도하고 있어요.';
     if (f.st === 'away' || f.st === 'waiting') return '방장이 잠시 자리를 비운 것 같아요. 방장이 돌아오면 자동으로 들어가요.';
     return '방장에게 연결하고 있어요.';
   }
@@ -156,7 +154,7 @@
   }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function fmtTime(sec) { return pad2(Math.floor(sec / 60)) + ':' + pad2(sec % 60); }
-  function clock(t) { var d = new Date(t); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function clock(t) { var d = new Date(t - (S.offset || 0)); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
   function decodeData(b64) {
     var rawLen = 0;
     if (b64.slice(0, 3) === 'z1:') {
@@ -179,7 +177,7 @@
 
   // ----------------------------------------------------------------- state
   var S = {
-    screen: null, view: null, tab: 'main', clueTab: 'mine', endTab: 'truth',
+    screen: null, view: null, tab: 'main', clueTab: 'all', endTab: 'truth',
     conn: 'idle', offset: 0, rooms: {}, discovery: '', me: null, err: '',
     takeoverList: null, stopped: false, timerDoneSeq: -1, voteDraft: null, voteEdit: false,
     probeId: null, probeAddr: null, probing: false, gid: null
@@ -199,18 +197,83 @@
     if (!list || list.indexOf(id) < 0) return '';
     return 'img/' + sid + '/' + (kind === 'char' ? 'c_' : kind === 'clue' ? 'k_' : 'l_') + id + '.' + (e.ext || 'webp');
   }
-  // small square photo at the start of a clue row (rows without a photo look as before)
-  function clueThumb(cid) {
-    var src = imgSrc(viewSid(), 'clue', cid);
-    return src ? '<img class="clue-thumb" src="' + esc(src) + '" alt="" loading="lazy" decoding="async" onerror="this.remove()">' : '';
-  }
+  // 전체 화면 사진: 두 손가락으로 벌리기, 두 번 누르기, 휠(Ctrl+스크롤 포함), +/− 단추로 확대하고 끌어서 움직인다.
   function openPhoto(src, alt) {
     if (!src) return;
-    var el = document.createElement('div');
-    el.className = 'photo-zoom';
-    el.innerHTML = '<img src="' + esc(src) + '" alt="' + esc(alt || '') + '"><button class="photo-x" aria-label="닫기">×</button>';
-    el.onclick = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    closePhoto();
+    var el = document.createElement('div'), MAX = 6;
+    el.className = 'pz';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', '사진 크게 보기');
+    el.innerHTML = '<img class="pz-img" src="' + esc(src) + '" alt="' + esc(alt || '') + '" draggable="false">' +
+      '<button class="pz-b pz-x" data-z="x" aria-label="닫기">' + ic('x', 28) + '</button>' +
+      (alt ? '<div class="pz-t serif">' + esc(alt) + '</div>' : '') +
+      '<div class="pz-bar"><button class="pz-b" data-z="-" aria-label="작게">' + ic('minus', 26) + '</button><span class="pz-n">1배</span><button class="pz-b" data-z="+" aria-label="크게">' + ic('plus', 26) + '</button></div>' +
+      (lsGet('tn.pz') ? '' : '<div class="pz-hint">' + (window.matchMedia && matchMedia('(pointer: coarse)').matches ? '두 손가락으로 벌리거나 두 번 누르면 커져요' : 'Ctrl+스크롤이나 더블클릭으로 확대하고, 끌어서 움직여요') + '</div>');
+    var img = el.querySelector('.pz-img'), num = el.querySelector('.pz-n'), hint = el.querySelector('.pz-hint');
+    var s = 1, x = 0, y = 0, pts = {}, d0 = 0, s0 = 1, last = null, down = null, tapAt = 0, tapX = 0, tapY = 0;
+    function ids() { return Object.keys(pts); }
+    function mid(p) { var r = el.getBoundingClientRect(); return { x: p.x - r.left - r.width / 2, y: p.y - r.top - r.height / 2 }; }   // 화면 가운데 기준 좌표
+    function show(anim) {
+      var mx = Math.max(0, (img.offsetWidth * s - el.clientWidth) / 2), my = Math.max(0, (img.offsetHeight * s - el.clientHeight) / 2);
+      x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
+      img.style.transition = anim ? 'transform .2s ease' : 'none';
+      img.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
+      num.textContent = (Math.round(s * 10) / 10) + '배';
+      el.classList.toggle('big', s > 1.01);
+    }
+    function zoom(to, p, anim) {   // p: 확대의 중심
+      to = Math.max(1, Math.min(MAX, to));
+      if (to > 1.01 && hint) { hint.remove(); hint = null; lsSet('tn.pz', 1); }
+      x = p.x - (p.x - x) * to / s; y = p.y - (p.y - y) * to / s; s = to;
+      show(anim);
+    }
+    function two() { var k = ids(), a = pts[k[0]], b = pts[k[1]]; return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), c: mid({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) }; }
+    el.addEventListener('pointerdown', function (e) {
+      if (e.target.closest && e.target.closest('.pz-b')) return;
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (x1) { /* 옛 브라우저 */ }
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (ids().length === 1) { down = { x: e.clientX, y: e.clientY, t: Date.now(), on: e.target === img || inImg(e) }; last = down; }
+      else if (ids().length === 2) { var t = two(); d0 = t.d; s0 = s; last = t.c; down = null; }
+    });
+    function inImg(e) { var r = img.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; }
+    el.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var n = ids().length;
+      if (n === 2) { var t = two(); x += t.c.x - last.x; y += t.c.y - last.y; last = t.c; zoom(s0 * t.d / d0, t.c, false); }
+      else if (n === 1 && last) { if (s > 1.01) { x += e.clientX - last.x; y += e.clientY - last.y; show(false); } last = { x: e.clientX, y: e.clientY }; }
+    });
+    function up(e) {
+      if (!pts[e.pointerId]) return;
+      delete pts[e.pointerId];
+      var k = ids();
+      if (k.length === 1) { last = pts[k[0]]; down = null; return; }
+      if (k.length || !down || e.type === 'pointercancel') { down = null; return; }
+      var dx = e.clientX - down.x, dy = e.clientY - down.y, d = down; down = null;
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {   // 톡 누름
+        if (!d.on && s <= 1.01) { closePhoto(); return; }
+        if (Date.now() - tapAt < 320 && Math.abs(e.clientX - tapX) < 40 && Math.abs(e.clientY - tapY) < 40) { tapAt = 0; zoom(s > 1.01 ? 1 : 2.5, mid({ x: e.clientX, y: e.clientY }), true); return; }
+        tapAt = Date.now(); tapX = e.clientX; tapY = e.clientY;
+      } else if (s <= 1.01 && dy > 90 && dy > Math.abs(dx) * 1.6) closePhoto();   // 아래로 쓸어내리면 닫힌다
+    }
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      zoom(s * Math.exp(-dy * (e.ctrlKey && Math.abs(dy) < 40 ? 0.01 : 0.0025)), mid({ x: e.clientX, y: e.clientY }), false);
+    }, { passive: false });
+    ['gesturestart', 'touchmove'].forEach(function (n) { el.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });   // 페이지 자체가 확대되지 않게
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-z]') : null;
+      if (!b) return;
+      var z = b.getAttribute('data-z');
+      if (z === 'x') closePhoto(); else zoom(z === '+' ? s * 1.5 : s / 1.5, { x: 0, y: 0 }, true);
+    });
     document.body.appendChild(el);
+    el.querySelector('.pz-x').focus();
   }
 
   // ---------------------------------------------------------------- READER ("자세히 읽기")
@@ -254,18 +317,6 @@
     document.body.appendChild(el);
   }
   function closeReader() { var r = document.querySelector('.reader'); if (r) { r.parentNode.removeChild(r); return true; } return false; }
-  function copyText(t) {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(function () { toast('복사했어요.'); }, function () { copyOld(t); }); return; }
-    } catch (e) {}
-    copyOld(t);
-  }
-  function copyOld(t) {
-    var ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); toast('복사했어요.'); } catch (e) { toast('복사하지 못했어요.'); }
-    document.body.removeChild(ta);
-  }
   function readGame() {
     var v = S.view; if (!v) return;
     var tab = document.querySelector('#g-tabs .tab.on');
@@ -275,13 +326,18 @@
     var top = modals[modals.length - 1];
     if (!top) return;
     var paper = top.el.querySelector('.paper') || top.el.querySelector('.sheet-m');
-    var h = top.el.querySelector('h3');
+    var h = top.el.querySelector('.paper-t') || top.el.querySelector('h3');
     openReader(h ? plainText(h) : '자세히 읽기', plainText(paper));
   }
   function imgTag(src, cls, alt) {
     return src ? '<img class="' + cls + '" src="' + esc(src) + '" alt="' + esc(alt || '') + '" loading="lazy" decoding="async" onerror="this.remove()">' : '';
   }
   function viewSid() { return S.view ? S.view.sid : ''; }
+  function clueOf(cid) {
+    var sc = curSc(), c = sc && sc.clues[cid];
+    return c || { title: '이 버전에 없는 단서', text: '방장과 버전이 달라서 내용을 볼 수 없어요. 앱을 업데이트하거나 페이지를 새로 열어 주세요.' };
+  }
+  function ig(name) { return E.josa(name, '이/가'); }
   function chOf(cid) {
     var sc = curSc();
     if (!sc) return null;
@@ -336,7 +392,14 @@
   }
 
   // ================================================================= LAUNCHER (inside the app)
+  function checkUpdate() {   // 앱은 저절로 바뀌지 않으니, 사이트에 새 버전이 있으면 처음 화면에서 알려 준다
+    if (!IN_APP || NET || !window.fetch) return;
+    fetch(PAGES_URL + 'version.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && +j.code > APP_CODE) { S.newVer = String(j.v || '').slice(0, 12); if (S.screen === 'home') render(); }
+    }).catch(function () { /* 인터넷이 없으면 넘어간다 */ });
+  }
   function launcherBoot() {
+    checkUpdate();
     S.screen = 'home';
     if (WEB && HASH.join) setTimeout(function () { toast('초대 링크의 방 코드가 올바르지 않아요. 코드를 직접 입력해 주세요.', 4000); }, 300);
     if (location.hash === '#neterror') {
@@ -448,69 +511,45 @@
   }
 
   function screenHome() {
+    var head = '<div class="launch-bg"></div><div class="launch-top"><h1 class="title serif">백 개의 밤</h1><p class="tagline">3~5명이 모여 범인을 찾는 머더미스터리<br>한 판에 약 1시간</p></div>';
+    var mine = (IN_APP || WEB) && lsGet('tn.host') && validCode(lsGet('tn.room'));
     if (IN_APP && !NET) {
-      var mine = lsGet('tn.host') && validCode(lsGet('tn.room'));
-      return '<div class="launch">' +
-        '<div class="launch-top">' + logoSvg() +
-        '<h1 class="title serif">백 개의 밤</h1><div class="tagline">머더미스터리 사건집 · 3~5인 · 약 1시간</div></div>' +
+      return '<div class="launch' + (mine || S.newVer ? ' many' : '') + '">' + head +
+        (S.newVer ? '<button class="btn app-new" data-act="ver-help">새 버전 ' + esc(S.newVer) + '이 나왔어요. 눌러서 업데이트</button>' : '') +
         '<div class="launch-btns">' +
-        (mine ? '<button class="btn primary big" data-act="host-online">진행 중인 인터넷 방으로 돌아가기</button>' : '') +
-        '<button class="btn ' + (mine ? '' : 'primary ') + 'big" data-act="' + (mine ? 'host-online-new' : 'host-online') + '">인터넷으로 방 만들기</button>' +
-        '<button class="btn big" data-act="host">같은 와이파이로 방 만들기</button>' +
-        '<button class="btn big" data-act="join">방 참가하기</button>' +
-        '<button class="btn big" data-act="friends">친구' + (friends().length ? ' · ' + friends().length + '명' : '') + '</button>' +
-        '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
-        '<p class="launch-foot"><b>인터넷 방</b>: 방 코드나 초대 링크로 앱·브라우저 누구나 들어와요(아이폰 가능).<br>' +
-        '<b>같은 와이파이 방</b>: 한자리에서 인터넷 없이 해요.</p>' +
-        '</div>';
+        (mine ? duo('host-online', 'home', '하던 방으로 돌아가기', '진행 중인 인터넷 방을 이어서 해요', 'primary') : '') +
+        duo(mine ? 'host-online-new' : 'host-online', 'globe', '인터넷으로 방 만들기', '멀리 있는 친구도, 아이폰도 함께해요', mine ? '' : 'primary') +
+        duo('host', 'wifi', '같은 와이파이로 방 만들기', '한자리에 모여 인터넷 없이 해요') +
+        duo('join', 'door', '방 참가하기', '방 코드를 넣거나 근처 방을 찾아요') + '</div>' + homeTiles() + '</div>';
     }
-    return '<div class="launch">' +
-      '<div class="launch-top">' + logoSvg() +
-      '<h1 class="title serif">백 개의 밤</h1><div class="tagline">머더미스터리 사건집 · 3~5인 · 약 1시간</div></div>' +
-      '<div class="launch-btns">' +
-      (WEB && lsGet('tn.host') && validCode(lsGet('tn.room')) ? '<button class="btn primary big" data-act="host">진행 중인 내 방으로 돌아가기</button>' : '') +
-      (IN_APP || WEB ? '<button class="btn ' + (WEB && lsGet('tn.host') ? '' : 'primary ') + 'big" data-act="' + (WEB && lsGet('tn.host') ? 'host-new' : 'host') + '">방 만들기</button>' : '') +
-      '<button class="btn big" data-act="join">방 참가하기</button>' +
-      (WEB ? '<button class="btn big" data-act="friends">친구' + (friends().length ? ' · ' + friends().length + '명' : '') + '</button>' : '') +
-      '<button class="btn ghost big" data-act="rules">게임 방법</button></div>' +
-      (WEB ? '<p class="launch-foot">인터넷으로 함께해요. 방장이 방을 만들고 <b>초대 링크</b>나 <b>방 코드</b>를 보내 주면 돼요.<br>앱 없이 휴대폰 브라우저로 할 수 있어요(아이폰도 가능).</p>' +
-        (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? '' : '<a class="btn ghost sm app-dl" href="' + APK_URL + '" download>안드로이드 앱 받기 (APK)</a>')
-        : '<p class="launch-foot">모두 <b>같은 와이파이</b>나 <b>한 사람의 핫스팟</b>에 연결해 주세요.<br>인터넷은 필요 없어요. 앱이 없는 사람은 방장 화면의 QR로 참가해요.</p>') +
+    return '<div class="launch">' + head + '<div class="launch-btns">' +
+      (WEB && mine ? duo('host', 'home', '하던 방으로 돌아가기', '진행 중인 내 방을 이어서 해요', 'primary') : '') +
+      (IN_APP || WEB ? duo(WEB && mine ? 'host-new' : 'host', 'plus', '방 만들기', '사건을 고르고 친구를 초대해요', WEB && mine ? '' : 'primary') : '') +
+      duo('join', 'door', '방 참가하기', WEB ? '받은 방 코드 6자리를 입력해요' : '같은 와이파이의 방을 찾아요') + '</div>' +
+      (WEB ? homeTiles() : '<div class="tiles"><button class="tile" data-act="rules">' + ic('help', 26) + '<span>게임 방법</span></button><button class="tile" data-act="disp"><b class="ga">가</b><span>글자 크기</span></button></div>') +
+      (WEB ? (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? '' : '<a class="link app-dl" href="' + APK_URL + '" download>안드로이드 앱 받기</a>')
+        : '<p class="launch-foot">모두 <b>같은 와이파이</b>나 <b>한 사람의 핫스팟</b>에 연결해 주세요. 앱이 없는 사람은 방장 화면의 QR로 참가해요.</p>') +
       '</div>';
   }
 
   function screenJoin() {
-    if (WEB) {
-      return '<div class="page">' +
-        '<div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>방 참가하기</h2></div>' +
-        '<form class="card" data-form="code"><h3>방 코드</h3><p class="muted small">방장에게 받은 6자리 코드를 입력하세요. 초대 링크를 눌렀다면 바로 들어가져요.</p>' +
-        '<input id="rcode" class="code-in" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="예: K7P2QX">' +
-        '<button class="btn primary big" type="submit">참가</button></form></div>';
-    }
+    if (WEB) return '<div class="page">' + pageHead('방 참가하기') + codeForm() + '<p class="hint">초대 링크를 받았다면 링크를 누르기만 하면 돼요.</p></div>';
     var keys = Object.keys(S.rooms);
     var list = keys.map(function (k) {
       var r = S.rooms[k], i = r.info;
-      var status = i.open ? '대기 중 · ' + i.have + '/' + i.need + '명' : '진행 중 · 이어하기만 가능';
-      return '<button class="room" data-act="room" data-ip="' + esc(r.ip) + '" data-port="' + r.port + '">' +
-        '<div class="room-t serif">' + esc(i.name) + '의 방</div>' +
-        '<div class="room-s">' + esc(i.need) + '인용 「' + esc(i.title) + '」</div>' +
-        '<div class="room-m">' + esc(status) + '</div></button>';
+      return '<button class="room" data-act="room" data-ip="' + esc(r.ip) + '" data-port="' + r.port + '"><b class="room-t serif">' + esc(i.name) + '의 방</b>' +
+        '<span class="room-s">' + esc(i.need) + '명 사건 「' + esc(i.title) + '」</span><span class="room-m">' + (i.open ? '기다리는 중 ' + i.have + '/' + i.need + '명' : '진행 중, 이어하기만 돼요') + '</span></button>';
     }).join('');
     var state = S.discovery === 'searching' || S.discovery === 'started'
-      ? '<div class="searching"><span class="spin"></span>같은 와이파이에 있는 방을 찾는 중…</div>'
-      : S.discovery === 'failed' ? '<div class="muted">자동 찾기를 사용할 수 없어요. 아래에 주소를 입력해 주세요.</div>' : '';
-    return '<div class="page">' +
-      '<div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>방 참가하기</h2></div>' +
-      (IN_APP ? '<form class="card" data-form="code"><h3>인터넷 방 · 방 코드</h3><p class="muted small">방장에게 받은 6자리 코드를 입력하세요.</p>' +
-        '<input id="rcode" class="code-in" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="예: K7P2QX">' +
-        '<button class="btn primary big" type="submit">참가</button></form>' : '') +
+      ? '<div class="searching"><span class="spin"></span>같은 와이파이에 있는 방을 찾는 중</div>'
+      : S.discovery === 'failed' ? '<p class="muted">자동으로 찾을 수 없어요. 아래에 주소를 입력해 주세요.</p>' : '';
+    return '<div class="page">' + pageHead('방 참가하기') + (IN_APP ? codeForm() : '') +
       '<section class="card"><h3>' + (IN_APP ? '같은 와이파이의 방' : '근처의 방') + '</h3>' + state + (list || '') +
-      (IN_APP ? '<button class="btn ghost sm" data-act="rescan">다시 찾기</button>' : '') + '</section>' +
-      '<section class="card"><h3>주소로 참가</h3><p class="muted small">방이 안 보이면 방장 화면에 있는 주소를 입력하세요.</p>' +
-      '<form class="row" data-form="manual"><input id="addr" inputmode="decimal" autocomplete="off" placeholder="예: 192.168.0.23:8730">' +
-      '<button class="btn primary" type="submit" ' + (S.probing ? 'disabled' : '') + '>' + (S.probing ? '확인 중…' : '참가') + '</button></form></section>' +
-      '<p class="hint">앱이 없는 친구는 방장 화면의 QR 코드를 카메라로 찍으면 브라우저로 참가할 수 있어요.</p>' +
-      '</div>';
+      (IN_APP ? '<button class="btn wide" data-act="rescan">다시 찾기</button>' : '') + '</section>' +
+      '<section class="card"><h3>주소로 참가</h3><p class="muted">방이 안 보이면 방장 화면에 있는 주소를 입력하세요.</p>' +
+      '<form class="row" data-form="manual"><input id="addr" inputmode="decimal" autocomplete="off" placeholder="192.168.0.23:8730" aria-label="방 주소">' +
+      '<button class="btn primary" type="submit" ' + (S.probing ? 'disabled' : '') + '>' + (S.probing ? '확인 중' : '참가') + '</button></form></section>' +
+      '<p class="hint">앱이 없는 친구는 방장 화면의 QR 코드를 카메라로 찍으면 브라우저로 참가할 수 있어요.</p></div>';
   }
 
   // ---- first-timer walkthrough (generic, no case content) ----
@@ -532,16 +571,24 @@
     var t = TUT[i], last = i === TUT.length - 1;
     var dots = TUT.map(function (_, j) { return '<i class="' + (j === i ? 'on' : '') + '"></i>'; }).join('');
     return '<div class="tut"><svg class="tut-ic" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round">' + t[2] + '</svg>' +
-      '<div class="eyebrow">처음 하는 분을 위한 안내 ' + (i + 1) + ' / ' + TUT.length + '</div>' +
-      '<h3 class="serif">' + esc(t[0]) + '</h3><p>' + fmt(t[1]) + '</p><div class="tut-dots">' + dots + '</div>' +
-      '<div class="tut-btns">' + (i > 0 ? '<button class="btn ghost" data-act="tut" data-i="' + (i - 1) + '">이전</button>' : '<button class="btn ghost" data-act="modal-close">건너뛰기</button>') +
+      '<h3 class="serif">' + esc(t[0]) + '</h3><p>' + fmt(t[1]) + '</p><div class="tut-dots" aria-label="' + TUT.length + '장 가운데 ' + (i + 1) + '번째">' + dots + '</div>' +
+      '<div class="tut-btns">' + (i > 0 ? '<button class="btn" data-act="tut" data-i="' + (i - 1) + '">이전</button>' : '<button class="btn" data-act="modal-close">건너뛰기</button>') +
       (last ? '<button class="btn primary" data-act="modal-close">알겠어요</button>' : '<button class="btn primary" data-act="tut" data-i="' + (i + 1) + '">다음</button>') + '</div></div>';
   }
   function openTutorial() { lsSet('tn.tut', 1); openModal(tutHtml(0), 'tut-m'); }
 
   function rulesHtml() {
     return '<div class="rules">' +
-      '<h3>준비</h3>' + ul([
+      '<h3>준비</h3>' + ul(IN_APP && !APP_NET ? [
+        '**인터넷 방**: 방장이 방을 만들고 초대 링크나 방 코드를 보내요. 앱이나 브라우저 어느 쪽으로든 들어올 수 있어요(아이폰 가능).',
+        '**같은 와이파이 방**: 모두 같은 와이파이나 방장 폰의 핫스팟에 연결해요. 인터넷은 필요 없고, 앱이 없는 사람은 QR을 찍어 브라우저로 참가해요.',
+        '방장은 게임이 끝날 때까지 이 앱을 켜 둔 채로 있어 주세요. 방장 폰이 게임을 진행해요.'
+      ] : WEB ? [
+        '방장이 방을 만들고 **초대 링크**나 **방 코드 6자리**를 보내요. 받은 사람은 링크를 누르거나 코드를 입력하면 들어와요.',
+        '앱이 있는 사람도, 브라우저로 하는 사람도 같은 방에서 함께할 수 있어요(아이폰 가능).',
+        '멀리 떨어져 있으면 단체 통화를 켜 두고 하는 걸 추천해요. 채팅과 귓속말도 돼요.',
+        '방장은 게임이 끝날 때까지 방 화면을 켜 두세요. 잠깐 다른 앱에 다녀오는 건 괜찮아요. 방장이 돌아오면 이어져요.'
+      ] : [
         '방장 한 명만 앱이 있으면 돼요. 나머지는 앱으로 참가하거나, 방장 화면의 QR을 찍어 브라우저로 참가해요.',
         '모두 **같은 와이파이**나 **방장 폰의 핫스팟**에 연결해 주세요. 인터넷은 필요 없어요.',
         '방장은 게임이 끝날 때까지 앱을 켜 둔 채로 있어 주세요. 화면은 자동으로 꺼지지 않아요.'
@@ -549,7 +596,8 @@
       '<h3>진행</h3>' + ul([
         '사건의 시작 → 캐릭터 선택 → 캐릭터 숙지 → 자기소개 → 1차 조사 → 1차 토론 → 새로운 사실 → 2차 조사 → 최종 토론 → 투표 → 진상 공개',
         '다음 단계로는 **모두가 준비를 눌러야** 넘어가요. 타이머는 권장 시간이에요.',
-        '연결이 끊긴 사람이 있으면 기다리거나, "기다리지 않기"로 넘어갈 수 있어요. 끊긴 사람은 다시 접속하면 그대로 이어져요.'
+        '지금 어느 단계인지는 화면 왼쪽 위의 달을 누르면 볼 수 있어요.',
+        '연결이 끊긴 사람이 있으면 기다리거나, **연결 끊긴 사람 기다리지 않기**를 눌러 넘어갈 수 있어요. 끊긴 사람은 다시 접속하면 그대로 이어져요.'
       ]) +
       '<h3>규칙</h3>' + ul([
         '플레이어 중 **한 명이 범인**이에요. 범인은 캐릭터 숙지 단계에서 알게 돼요.',
@@ -561,10 +609,16 @@
         '조사 단계마다 먼저 **카드를 한 장씩 뽑아 순서**를 정해요. 1번부터 한 명씩 한 곳을 골라 조사하고, 기회가 남은 사람끼리 같은 순서로 다시 돌아요.',
         '장소를 골라 조사하면 단서를 한 장 얻어요. 조사 기회는 정해져 있어요.',
         '내 차례가 오면 알림이 와요. 한 사람이 1분 넘게 고르지 않으면 다른 사람이 **차례 넘기기**를 누를 수 있어요.',
-        '**조사 마치기**를 누르면 그 단계의 남은 차례를 건너뛰어요. 1차 조사에서 남긴 기회는 2차 조사로 넘어가요.',
+        '**그만 조사하기**를 누르면 그 단계의 남은 차례를 건너뛰어요. 1차 조사에서 남긴 기회는 2차 조사로 넘어가요.',
         '**자기 방·소지품은 직접 조사할 수 없어요.** 다른 사람이 찾아낼 수 있어요.',
         '얻은 단서는 모두에게 **공개**하거나, 한 사람에게만 **보여주거나**, **건네줄** 수 있어요. 숨겨 둘 수도 있어요.',
-        '누가 어디서 단서를 얻었는지는 기록에 남아요.'
+        '누가 어디서 단서를 얻었는지는 **기록**에 남아요.'
+      ]) +
+      '<h3>편하게 보기</h3>' + ul([
+        '**사진**을 누르면 화면 가득 커져요. 두 손가락으로 벌리거나 두 번 누르면 더 크게 볼 수 있고, 컴퓨터에서는 Ctrl+스크롤로 확대해요.',
+        '단서를 열고 옆으로 밀면 다음 단서로 넘어가요.',
+        '위쪽 **가** 단추로 글자 크기를 바꿀 수 있어요.',
+        '**인물** 화면에서 사람마다 메모를 남길 수 있어요. 메모는 나만 보여요.'
       ]) +
       '<h3>투표와 점수</h3>' + ul([
         '범인이라고 생각하는 사람에게 투표하고, 추가 질문에 답해요.',
@@ -574,10 +628,9 @@
   }
 
   function screenRules() {
-    return '<div class="page"><div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>게임 방법</h2></div>' +
-      '<section class="card tut-card"><div><b>처음 해 보나요?</b><div class="muted small">그림으로 1분 만에 보는 안내예요.</div></div><button class="btn sm primary" data-act="tut-open">1분 안내 보기</button></section>' +
-      '<section class="card rules-card">' + rulesHtml() + '</section>' +
-      '<button class="btn ghost wide" data-act="read-page" data-sel=".rules-card" data-title="게임 방법">글로만 자세히 읽기</button></div>';
+    return '<div class="page">' + pageHead('게임 방법') +
+      '<button class="btn primary big" data-act="tut-open">그림으로 1분 만에 보기</button>' +
+      '<section class="card rules-card">' + rulesHtml() + '</section></div>';
   }
 
   // ================================================================= CLIENT
@@ -586,7 +639,7 @@
   function clientBoot() {
     if (WEB) {
       S.find = null;
-      window.TNOnline.onfind = function (st, sec) { S.find = { st: st, sec: sec }; if (S.screen === 'connecting') render(); };
+      window.TNOnline.onfind = function (st, sec) { S.find = { st: st, sec: sec }; if (S.screen === 'connecting') render(); else renderConn(); };
     }
     S.me = lsGet('tn.me') || {};
     if (!S.me.token) { S.me.token = rid(16); lsSet('tn.me', S.me); }
@@ -651,7 +704,7 @@
       scheduleReconnect();
     }
   }
-  function hello() { wsSend({ t: 'hello', token: S.me.token, name: S.me.name || '' }); }
+  function hello() { wsSend({ t: 'hello', token: S.me.token, name: S.me.name || '', v: APP_VER, dv: DATA_VER }); }
   function wsSend(m) {
     if (ws && ws.readyState === 1 && !ws.__dead) { ws.send(JSON.stringify(m)); return true; }
     return false;
@@ -677,12 +730,21 @@
   // ================================================================= HOST
   var H = null;
 
+  function lsWorks() { try { localStorage.setItem('tn.t', '1'); localStorage.removeItem('tn.t'); return true; } catch (e) { return false; } }
   function hostBoot() {
     if (WEB) {
+      var shared = validCode(HASH.room);
+      if (shared && !IN_APP && lsWorks() && validCode(lsGet('tn.room')) !== shared) { location.replace(webUrl('', 'join=' + shared)); return; }
       if (!ROOM_CODE) ROOM_CODE = window.TNOnline.newCode();
       lsSet('tn.room', ROOM_CODE);
       if (HASH.room !== ROOM_CODE) { try { history.replaceState(null, '', webUrl('host=online', 'room=' + ROOM_CODE)); } catch (e) { /* ignore */ } }
-      window.TNOnline.onstate = function (st) { S.conn = st === 'down' ? 'connecting' : 'open'; renderConn(); };
+      window.TNOnline.onstate = function (st) {
+        if (st === 'taken') {   // 같은 방을 다른 창에서 다시 열었다: 두 창이 서로 다른 진행을 보내지 않게 이 창은 물러난다
+          H.closing = true; H.ready = false; clearTimeout(H.saveTimer); S.stopped = true; S.conn = 'closed'; closeAllModals();
+          S.screen = 'hostTaken'; render(); return;
+        }
+        S.conn = st === 'down' ? 'connecting' : 'open'; renderConn();
+      };
     }
     S.me = lsGet('tn.me') || {};
     if (!S.me.token) { S.me.token = rid(16); lsSet('tn.me', S.me); }
@@ -765,11 +827,12 @@
       if (!token) return;
       var p = eng.byToken(token);
       if (p && p.host) { hostTo(id, { t: 'reject', msg: '방장 기기와 같은 브라우저 정보로 접속했어요. 다른 기기로 참가해 주세요.' }); return; }
-      if (p) { bind(id, p.pid); eng.attach(p.pid); hostSync(); return; }
+      if (p) { p.old = m.dv !== DATA_VER; bind(id, p.pid); eng.attach(p.pid); hostSync(); return; }
       if (eng.s.phase === 'lobby') {
         if (!m.name) { hostTo(id, { t: 'need_name' }); return; }
         var r = eng.join(m.name, token);
         if (r.err) { hostTo(id, r.err.indexOf('가득') >= 0 ? { t: 'reject', msg: r.err } : { t: 'need_name', err: r.err }); return; }
+        eng.player(r.pid).old = m.dv !== DATA_VER;
         bind(id, r.pid);
         hostSync();
         return;
@@ -831,7 +894,7 @@
     eng.s.players.forEach(function (p) {
       if (p.host) return;
       var c = H.p2c[p.pid];
-      if (c) hostTo(c, eng.viewFor(p.pid));
+      if (c) { var pv = eng.viewFor(p.pid); pv.hv = APP_VER; pv.hd = DATA_VER; hostTo(c, pv); }
     });
     out.forEach(function (o) {
       if (o[0] === 'p0') return;
@@ -839,10 +902,6 @@
       if (c) hostTo(c, o[1]);
     });
     hostRaw('I|' + JSON.stringify(eng.roomInfo()));
-    if (eng.s.phase === 'end') {
-      var played = playedMap();
-      if (!played[eng.s.sid]) { played[eng.s.sid] = Date.now(); lsSet('tn.played', played); }
-    }
     onView(eng.viewFor('p0'));
     out.forEach(function (o) { if (o[0] === 'p0') onPrivate(o[1]); });
     hostSave();
@@ -852,7 +911,7 @@
     H.saveTimer = setTimeout(hostSaveNow, 300);
   }
   function hostSaveNow() {
-    if (H && H.engine.s) lsSet('tn.host', H.engine.s);
+    if (H && H.ready && H.engine.s) lsSet('tn.host', H.engine.s);
   }
 
   function firstUnplayed(n) {
@@ -931,47 +990,52 @@
       '<rect width="' + s + '" height="' + s + '" fill="#fff"/><path d="' + d + '" fill="#111"/></svg>';
   }
 
+  // 방장: 이 사건을 해 본 참가자 이름 (나는 빼고)
+  function knownBy(sid) {
+    if (!IS_HOST || !H || !H.engine.s) return [];
+    return H.engine.s.players.filter(function (p) { return H.engine.knows(p, sid) || (p.host && playedMap()[sid]); }).map(function (p) { return p.name; });
+  }
+  function verHelp() {
+    openModal('<h3>같은 버전으로 맞추기</h3>' + ul([
+      '**브라우저로 하는 사람**: 페이지를 새로 열면 최신 버전이 돼요.',
+      '**앱으로 하는 사람**: 아래 주소를 크롬 같은 브라우저에 붙여 넣어 받은 뒤, 지금 앱 위에 그대로 설치해요. 기록은 남아 있어요.'
+    ]) + '<div class="addr" style="font-size:14px;word-break:break-all">' + esc(APK_URL) + '</div>' +
+      '<button class="btn primary wide" data-act="copy-apk">앱 주소 복사</button><button class="btn ghost wide" data-act="modal-close">닫기</button>');
+  }
+
+  // 사건 한 줄: 제목과 분위기를 왼쪽에, 표지를 오른쪽에
   function scenCard(sid, act, selected) {
-    var sc = SC[sid], played = playedMap()[sid];
-    return '<button class="scen ' + (selected ? 'on' : '') + '" data-act="' + act + '" data-sid="' + esc(sid) + '">' +
-      (imgSrc(sid, 'cover') ? '<div class="scen-n has-img" style="background-image:url(\'' + imgSrc(sid, 'cover') + '\')"><span>' + sc.players + '<small>인</small></span></div>'
-        : '<div class="scen-n">' + sc.players + '<small>인</small></div>') +
-      '<div class="scen-b"><div class="scen-t serif">' + esc(sc.title) + '</div>' +
-      (sc.genre ? '<div class="scen-g">' + esc(sc.genre) + '</div>' : '') +
-      '<div class="muted small">약 ' + esc(sc.minutes) + '분 · 캐릭터 ' +
-      sc.players + '명' + (played ? ' · <span class="played">플레이함</span>' : '') + '</div></div>' +
-      '<div class="scen-c">' + (selected ? '✓' : '') + '</div></button>';
+    var sc = SC[sid], played = playedMap()[sid], kb = act === 'scen-pick' ? knownBy(sid) : [], img = imgSrc(sid, 'cover');
+    return '<button type="button" class="case ' + (selected ? 'on' : '') + '" data-act="' + act + '" data-sid="' + esc(sid) + '" aria-pressed="' + !!selected + '">' +
+      '<span class="case-b"><b class="case-t serif">' + esc(sc.title) + '</b>' + (sc.genre ? '<span class="case-g">' + esc(sc.genre) + '</span>' : '') +
+      '<span class="case-m">약 ' + esc(sc.minutes) + '분' + (kb.length ? ' <em>' + esc(kb.join(', ')) + '님이 해 봤어요</em>' : played ? ' <em>해 본 사건</em>' : '') + '</span></span>' +
+      '<span class="case-img"' + (img ? ' style="background-image:url(\'' + img + '\')"' : '') + '><i>' + ic('check', 26) + '</i></span></button>';
   }
 
   function screenSetup() {
-    var n = S.setupCount || (S.setupSid && SC[S.setupSid] ? SC[S.setupSid].players : 3);
+    var n = setupN(), all = scenariosFor(n), played = playedMap();
     var tabs = [3, 4, 5].map(function (c) {
-      return '<button class="seg ' + (n === c ? 'on' : '') + '" data-act="setup-n" data-n="' + c + '">' + c + '인 <small>' + scenariosFor(c).length + '</small></button>';
+      return '<button type="button" class="seg ' + (n === c ? 'on' : '') + '" data-act="setup-n" data-n="' + c + '"><b>' + c + '명</b><span>사건 ' + scenariosFor(c).length + '개</span></button>';
     }).join('');
-    var all = scenariosFor(n), played = playedMap();
     var left = all.filter(function (sid) { return !played[sid]; }).length;
     var list = S.setupFresh ? all.filter(function (sid) { return !played[sid] || sid === S.setupSid; }) : all;
-    var tools = all.length > 3 ? '<div class="scen-tools"><button class="chip ' + (S.setupFresh ? 'on' : '') + '" data-act="setup-fresh">안 해본 사건만 (' + left + ')</button>' +
-      '<button class="chip" data-act="setup-rand">무작위로 고르기</button></div>' : '';
-    var cards = tools + (list.map(function (sid) { return scenCard(sid, 'setup-sid', S.setupSid === sid); }).join('') ||
-      '<p class="empty-msg">' + (all.length ? '모든 ' + n + '인용 사건을 플레이했어요.' : n + '인용 사건이 아직 없어요.') + '</p>');
-    var ok = S.setupSid && SC[S.setupSid] && SC[S.setupSid].players === n;
-    return '<div class="page">' +
-      '<div class="page-head">' + (IN_APP || WEB ? '<button class="icon-btn" data-act="go-home" aria-label="뒤로">←</button>' : '') + '<h2>방 만들기</h2></div>' +
-      '<section class="card"><h3>몇 명이서 하나요?</h3><div class="segs">' + tabs + '</div>' +
-      '<p class="muted small">줄거리는 게임을 시작해야 공개돼요.</p>' + cards + '</section>' +
-      '<form class="card" data-form="create"><h3>내 이름</h3><input id="hname" maxlength="10" autocomplete="off" placeholder="다른 사람에게 보일 이름" value="' + esc(S.me.name || '') + '">' +
-      '<button class="btn primary big" type="submit"' + (ok ? '' : ' disabled') + '>방 열기</button></form></div>';
+    return '<form class="page setup" data-form="create">' + pageHead('방 만들기').replace('data-act="home"', IN_APP || WEB ? 'data-act="go-home"' : 'hidden') +
+      '<label class="lab" for="hname">내 이름</label><input id="hname" maxlength="10" autocomplete="off" placeholder="다른 사람에게 보일 이름" value="' + esc(S.nameDraft != null ? S.nameDraft : S.me.name || '') + '">' +
+      '<div class="lab">몇 명이서 하나요?</div><div class="segs">' + tabs + '</div>' +
+      '<div class="lab">어떤 사건을 할까요?</div>' +
+      (all.length > 3 ? '<div class="row2 tight"><button type="button" class="btn sm" data-act="setup-rand">' + ic('dice', 22) + '무작위로 고르기</button>' +
+        '<button type="button" class="btn sm ' + (S.setupFresh ? 'done' : '') + '" data-act="setup-fresh">안 해 본 것만 ' + left + '개</button></div>' : '') +
+      '<div class="cases">' + (list.map(function (sid) { return scenCard(sid, 'setup-sid', S.setupSid === sid); }).join('') ||
+        '<p class="empty-msg">' + (all.length ? '모든 ' + n + '명 사건을 해 봤어요.' : n + '명 사건이 아직 없어요.') + '</p>') + '</div>' +
+      '<div class="foot-bar" id="setup-foot">' + setupFoot(n) + '</div></form>';
   }
 
   function screenResume() {
     var s = H.engine.s, sc = SC[s.sid];
     return '<div class="page center">' + logoSvg() +
-      '<section class="card"><h2>진행 중인 게임이 있어요</h2>' +
-      '<p>' + esc(sc.players) + '인용 「' + esc(sc.title) + '」 · ' + esc(PN[s.phase]) + ' 단계</p>' +
-      '<p class="muted small">이어하면 다른 사람들도 자동으로 다시 연결돼요.</p>' +
-      '<button class="btn primary big" data-act="resume">이어하기</button>' +
-      '<button class="btn ghost big" data-act="new-instead">새 게임 만들기</button></section></div>';
+      '<section class="card"><h2>하던 게임이 있어요</h2><p class="big-t serif">' + esc(sc.title) + '</p><p class="muted">' + esc(sc.players) + '명 사건, ' + esc(PN[s.phase]) + ' 단계까지 했어요. 이어서 하면 다른 사람들도 자동으로 다시 연결돼요.</p>' +
+      '<button class="btn primary big" data-act="resume">이어서 하기</button>' +
+      '<button class="btn big" data-act="new-instead">새 게임 만들기</button></section></div>';
   }
 
   // ================================================================= shared: views & events
@@ -985,18 +1049,42 @@
       S.voteDraft = null;
       S.voteEdit = false;
       S.tab = 'main';
+      if (prev) closeAllModals();   // 새 판으로 바뀌면 지난 판의 창은 닫는다
       prev = null;
     }
     if (!prev || prev.seq !== v.seq) onPhaseChange(prev, v);
+    if (v.phase === 'result' || v.phase === 'end') markPlayed(v.sid);   // 방장만이 아니라 함께한 모두의 기기에 남긴다
     render();
     chatOnView(v);
     friendsOnView(v);
+    playedOnView(v);
+    nudge(v);
+    keepAwake();
   }
+
+  // 다른 사람이 모두 준비했는데 나만 안 했으면 한 번 알려 준다
+  function nudge(v) {
+    if (S.tab === 'main' && !document.hidden && !modals.length && v.phase !== 'vote') return;   // 이미 단추가 보인다
+    if (S.nudged === v.gid + v.seq || myTurn(v) || !waitingOnMe(v)) return;
+    S.nudged = v.gid + v.seq;
+    toast('모두 나를 기다리고 있어요. 다 됐으면 진행 화면의 단추를 눌러 주세요.', 4500, function () { closeAllModals(); S.tab = 'main'; render(); });
+  }
+  function markPlayed(sid) { var pl = playedMap(); if (!pl[sid]) { pl[sid] = Date.now(); lsSet('tn.played', pl); } }
+  // 대기실에서 내가 해 본 사건 목록을 한 번 알려 준다. 방장이 모두 안 해 본 사건을 고를 수 있다.
+  function playedOnView(v) {
+    if (v.phase !== 'lobby' || !v.feat || v.feat.indexOf('played') < 0) return;
+    var key = v.gid + '|' + v.me.pid;
+    if (S.plSent === key) return;
+    S.plSent = key;
+    act({ t: 'played', l: Object.keys(playedMap()) });
+  }
+  function verMismatch(v) { return !IS_HOST && v && v.hd !== DATA_VER; }
 
   function onPhaseChange(prev, v) {
     if (prev && v.seq > prev.seq) {
       vibrate(200);
-      interstitial(PN[v.phase]);
+      var si = stepIdx(v.phase);
+      interstitial(PN[v.phase], v.phase === 'runoff' ? '표가 같아서 한 번 더 투표해요.' : si < 0 ? '' : STEPS[si][1], (si + 1) / STEPS.length);
     }
     S.tab = 'main';
     S.voteDraft = null;
@@ -1015,18 +1103,32 @@
       openClue(m.c, { fresh: true, note: '새로 찾은 단서' });
     } else if (m.t === 'shown') {
       vibrate(120);
-      openClue(m.c, { fresh: true, note: whoShort(m.from) + '이(가) 보여준 단서' });
+      openClue(m.c, { fresh: true, note: ig(whoShort(m.from)) + ' 보여준 단서' });
     } else if (m.t === 'got') {
       vibrate(120);
-      openClue(m.c, { fresh: true, note: m.from ? whoShort(m.from) + '이(가) 건네준 단서' : '새로 얻은 단서' });
+      openClue(m.c, { fresh: true, note: m.from ? ig(whoShort(m.from)) + ' 건네준 단서' : '새로 얻은 단서' });
     } else if (m.t === 'myturn') {
       vibrate(160);
       toast('내 차례예요. 조사할 장소를 골라 주세요.', 4000, function () { S.tab = 'main'; render(); });
     } else if (m.t === 'pubbed') {
-      var c = curSc().clues[m.c];
-      toast(whoShort(m.by) + ': 「' + (c ? c.title : '단서') + '」 공개 · 눌러서 보기', 5000, function () { openClue(m.c); });
+      var c = clueOf(m.c);
+      toast(ig(whoShort(m.by)) + ' 「' + c.title + '」 단서를 공개했어요. 눌러서 보기', 5000, function () { openClue(m.c); });
     }
   }
+
+  // ---- 웹판: 게임 중에는 폰 화면이 저절로 꺼지지 않게 한다. 방장 화면이 꺼지면 방 전체가 멈추기 때문이다.
+  var wake = null, wakeAsk = false;
+  function wakeOK() { return IN_APP || !!(navigator.wakeLock && navigator.wakeLock.request); }
+  function keepAwake() {
+    if (IN_APP || wake || wakeAsk || document.hidden || !wakeOK() || S.stopped) return;
+    if (S.screen !== 'game' && !IS_HOST) return;
+    wakeAsk = true;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wakeAsk = false; wake = l;
+      l.addEventListener('release', function () { if (wake === l) wake = null; });
+    }, function () { wakeAsk = false; });
+  }
+  document.addEventListener('visibilitychange', keepAwake);
 
   // ================================================================= rendering
   function patch(el, html) {
@@ -1058,6 +1160,7 @@
       case 'rejected': mount(screenMsg('참가할 수 없어요', S.err, false, '<button class="btn primary big" data-act="reload">다시 시도</button>')); break;
       case 'kicked': mount(screenMsg('방에서 나왔어요', '방장이 대기실에서 내보냈어요.', false, '<button class="btn big" data-act="reload">다시 참가하기</button>' + homeBtn())); break;
       case 'replaced': mount(screenMsg('다른 곳에서 접속했어요', '같은 자리로 다른 기기나 창에서 접속해서 이 화면은 연결을 끊었어요.', false, '<button class="btn big" data-act="reload">이 기기로 다시 접속</button>')); break;
+      case 'hostTaken': mount(screenMsg('다른 창에서 이 방을 열었어요', '방장 화면은 한 곳에서만 진행할 수 있어요. 나중에 연 창에서 이어서 진행해 주세요.', false, '<button class="btn big" data-act="reload">이 창에서 진행하기</button>')); break;
       case 'closedRoom': mount(screenMsg('방이 닫혔어요', '방장이 방을 닫았어요. 함께해 줘서 고마워요!', false, homeBtn())); break;
       case 'game': renderGame(); break;
       default: break;
@@ -1081,20 +1184,20 @@
 
   function screenName() {
     return '<div class="page center">' + logoSvg() + '<form class="card" data-form="name"><h2>이름을 알려 주세요</h2>' +
-      '<p class="muted small">다른 플레이어에게 보이는 이름이에요.</p>' +
-      (S.err ? '<div class="alert red small">' + esc(S.err) + '</div>' : '') +
-      '<input id="pname" maxlength="10" autocomplete="off" placeholder="예: 민지" value="' + esc(S.me.name || '') + '">' +
+      '<p class="muted">함께하는 사람들에게 보이는 이름이에요.</p>' +
+      (S.err ? '<div class="alert red">' + esc(S.err) + '</div>' : '') +
+      '<input id="pname" maxlength="10" autocomplete="off" placeholder="민지" value="' + esc(S.me.name || '') + '" aria-label="내 이름">' +
       '<button class="btn primary big" type="submit">입장하기</button></form></div>';
   }
 
   function screenTakeover() {
     var list = S.takeoverList || [];
     var items = list.map(function (p) {
-      return '<button class="btn wide" data-act="takeover" data-pid="' + esc(p.pid) + '">' + esc(p.name) + '님의 자리 이어받기</button>';
+      return '<button class="btn wide" data-act="takeover" data-pid="' + esc(p.pid) + '">' + esc(p.name) + '님 자리로 들어가기</button>';
     }).join('');
     return '<div class="page center">' + logoSvg() + '<section class="card"><h2>이미 게임이 진행 중이에요</h2>' +
       (list.length ? '<p>연결이 끊긴 사람의 자리를 이 기기로 이어받을 수 있어요. 본인 자리만 골라 주세요.</p>' + items
-        : '<p>지금은 빈자리가 없어요. 이 방에서 플레이 중이었다면, 원래 쓰던 기기나 브라우저로 다시 접속해 주세요.</p>') +
+        : '<p>지금은 빈자리가 없어요. 이 방에서 하고 있었다면, 원래 쓰던 기기나 브라우저로 다시 접속해 주세요.</p>') +
       '<button class="btn ghost wide" data-act="reload">새로고침</button></section></div>';
   }
 
@@ -1102,24 +1205,27 @@
     var v = S.view, app = $('#app');
     if (!v) return;
     if (!app.__game) {
-      app.innerHTML = '<div class="game"><header class="bar" id="g-bar"></header><nav class="tabs" id="g-tabs"></nav>' +
-        '<div class="banner" id="g-banner"></div><main class="main" id="g-main"></main><footer class="dock" id="g-dock"></footer></div>';
+      app.innerHTML = '<div class="game"><header class="bar" id="g-bar"></header><div class="banner" id="g-banner"></div>' +
+        '<main class="main" id="g-main"></main><footer class="dock" id="g-dock"></footer><nav class="tabs" id="g-tabs" aria-label="화면 고르기"></nav></div>';
       app.__html = null;
       app.__game = true;
     }
     patch('#g-bar', headerHtml(v));
-    patch('#g-tabs', tabsHtml(v));
     patch('#g-banner', bannerHtml(v));
     var main = $('#g-main'), key = S.tab + '|' + S.clueTab + '|' + S.endTab + '|' + v.phase + '|' + v.gid, html = mainHtml(v);
+    var act0 = document.activeElement, typing = act0 && act0.hasAttribute && act0.hasAttribute('data-memo') && main.contains(act0);
     if (main.__key !== key) {
       main.innerHTML = html;
       main.__html = html;
       main.__key = key;
       main.scrollTop = 0;
-    } else {
+      growMemos();
+    } else if (!typing && main.__html !== html) {   // 메모를 쓰는 동안에는 다시 그리지 않는다
       patch(main, html);
+      growMemos();
     }
     patch('#g-dock', dockHtml(v));
+    patch('#g-tabs', tabsHtml(v));
     tick();
   }
 
@@ -1131,12 +1237,12 @@
   }
 
   function headerHtml(v) {
-    var sc = SC[v.sid];
-    var sub = reached('prologue') ? sc.title : (sc.players + '인용 사건');
-    return '<div class="bar-l"><div class="ph">' + esc(PN[v.phase]) + '</div><div class="ph-sub">' + esc(sub) + '</div></div>' +
-      '<div class="bar-r"><span class="timer" id="timer"></span><span class="conn ' + esc(S.conn) + '" title="연결 상태"></span>' +
-      chatBtnHtml(v) + '<button class="icon-btn read-btn" data-act="read" aria-label="자세히 읽기" title="자세히 읽기">가</button>' +
-      '<button class="icon-btn" data-act="menu" aria-label="메뉴">⋯</button></div>';
+    var i = stepIdx(v.phase), next = STEPS[i + 1];
+    var sub = v.phase === 'lobby' ? SC[v.sid].players + '명이 모이면 시작' : v.phase === 'end' ? SC[v.sid].title : next ? '다음은 ' + PN[next[0]] : '';   // 좁은 폰에서는 '다음'만 보인다
+    return '<button class="hd" data-act="steps" aria-label="' + esc(PN[v.phase]) + ', 진행 순서 보기">' + moonSvg((i + 1) / STEPS.length) + '<span class="hd-t"><b>' + esc(PN[v.phase]) + '</b><small>' + esc(sub).replace(/^다음은/, '다음<i>은</i>') + '</small></span></button>' +
+      '<span class="timer" id="timer"></span><div class="bar-r">' + chatBtnHtml(v) +
+      '<button class="icon-btn ga-btn" data-act="disp" aria-label="글자 크기"><b class="ga">가</b></button>' +
+      '<button class="icon-btn" data-act="menu" aria-label="메뉴">' + ic('menu', 26) + '</button></div>';
   }
 
   // ================================================================= FRIENDS (friend codes, adding, invites)
@@ -1204,31 +1310,30 @@
         '<button class="btn primary wide" data-act="inv-join" data-code="' + esc(room) + '">참가하기</button>' +
         (!isFriend(m.from.code) ? '<button class="btn wide" data-act="fr-addinv" data-code="' + esc(m.from.code) + '" data-name="' + esc(name) + '">' + esc(name) + '님을 친구로 추가</button>' : '') +
         '<button class="btn ghost wide" data-act="modal-close">나중에</button>';
-      if (S.screen === 'game') toast(name + '님이 다른 방으로 초대했어요 · 눌러서 보기', 8000, function () { openModal(body); });
+      if (S.screen === 'game') toast(name + '님이 다른 방으로 초대했어요. 눌러서 보기', 8000, function () { openModal(body); });
       else openModal(body);
     }
   }
   function screenFriends() {
-    var mine = myFriendCode(true), list = friends();
-    var head = '<div class="page-head"><button class="icon-btn" data-act="home" aria-label="뒤로">←</button><h2>친구</h2></div>';
+    var mine = myFriendCode(true), list = friends(), head = pageHead('친구');
     if (!frOK() || !mine) {
       return '<div class="page">' + head + '<section class="card"><p>이 폰의 웹 화면 구성요소가 오래돼서 친구 기능을 쓸 수 없어요. Play 스토어에서 "Android System WebView"와 Chrome을 업데이트해 주세요.</p></section></div>';
     }
     var rows = list.map(function (f) {
-      return '<li><span class="pname">' + esc(f.name) + '</span><span class="muted small fr-code">' + esc(fmtCode(f.code)) + '</span><span class="grow"></span>' +
-        '<button class="link" data-act="fr-del" data-code="' + esc(f.code) + '" data-name="' + esc(f.name) + '">삭제</button></li>';
+      return '<li>' + face('', f.name) + '<span class="p-b"><b class="pname">' + esc(f.name) + '</b><small>' + esc(fmtCode(f.code)) + '</small></span>' +
+        '<button class="btn sm ghost" data-act="fr-del" data-code="' + esc(f.code) + '" data-name="' + esc(f.name) + '">삭제</button></li>';
     }).join('');
     return '<div class="page">' + head +
-      '<section class="card"><h3>내 친구 코드</h3><div class="fcode serif">' + esc(fmtCode(mine)) + '</div>' +
-      '<p class="muted small">친구에게 이 코드를 알려 주면 나를 친구로 추가할 수 있어요.</p>' +
+      '<section class="card"><h3>내 친구 코드</h3><div class="fcode">' + esc(fmtCode(mine)) + '</div>' +
+      '<p class="muted">친구에게 이 코드를 알려 주면 나를 추가할 수 있어요.</p>' +
       '<div class="row2"><button class="btn" data-act="fr-copy">복사</button><button class="btn" data-act="fr-share">보내기</button></div></section>' +
       '<form class="card" data-form="friend"><h3>친구 추가</h3>' +
-      '<input id="fr-code" class="code-in" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="친구 코드 8자리">' +
-      '<input id="fr-name" maxlength="12" autocomplete="off" placeholder="이름 (선택)">' +
-      '<button class="btn primary big" type="submit">추가</button></form>' +
-      '<section class="card"><div class="row-between"><h3>친구 목록</h3><span class="badge">' + list.length + '</span></div>' +
-      (list.length ? '<ul class="plist">' + rows + '</ul>' : '<p class="muted small">아직 친구가 없어요. 코드를 주고받거나, 게임 중 메뉴의 "함께하는 사람 친구 추가"로 한 번에 추가할 수 있어요.</p>') + '</section>' +
-      '<p class="hint">친구 초대는 <b>인터넷 방</b>의 대기실에서 보낼 수 있어요. 친구가 앱이나 웹을 열어 두면 초대가 바로 뜨고, 30분 안에 열어도 받아요.</p></div>';
+      '<input id="fr-code" class="code-in" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="코드 8자리" aria-label="친구 코드 8자리">' +
+      '<input id="fr-name" maxlength="12" autocomplete="off" placeholder="이름 (안 써도 돼요)" aria-label="친구 이름">' +
+      '<button class="btn primary big" type="submit">추가하기</button></form>' +
+      '<section class="card"><h3>친구 ' + list.length + '명</h3>' +
+      (list.length ? '<ul class="plist">' + rows + '</ul>' : '<p class="muted">아직 친구가 없어요. 코드를 주고받거나, 게임 중 메뉴의 "함께하는 사람 친구 추가"로 한 번에 추가할 수 있어요.</p>') + '</section>' +
+      '<p class="hint">초대는 <b>인터넷 방</b> 대기실에서 보내요. 친구가 앱이나 웹을 열어 두면 바로 뜨고, 30분 안에 열어도 받아요.</p></div>';
   }
   function roomCodeNow() { return WEB ? (ROOM_CODE || JOIN_CODE) : ''; }
   function openInvitePicker() {
@@ -1284,7 +1389,7 @@
   function chatBtnHtml(v) {
     if (!Array.isArray(v.chat)) return '';
     var n = chatUnread(v);
-    return '<button class="icon-btn chat-btn" data-act="chat" aria-label="채팅' + (n ? ', 안 읽은 메시지 ' + n + '개' : '') + '">' + CHAT_ICON +
+    return '<button class="icon-btn chat-btn" data-act="chat" aria-label="채팅' + (n ? ', 안 읽은 메시지 ' + n + '개' : '') + '">' + ic('chat', 26) +
       (n ? '<span class="chat-badge">' + (n > 99 ? '99+' : n) + '</span>' : '') + '</button>';
   }
   function chatOpenEl() { return document.querySelector('.modal.chat-m .chat-list'); }
@@ -1314,7 +1419,7 @@
     var v = S.view;
     if (!v) return;
     if (S.chatTo && !v.players.some(function (p) { return p.pid === S.chatTo; })) S.chatTo = '';
-    openModal('<div class="chat"><div class="chat-head"><h3>채팅</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">✕</button></div>' +
+    openModal('<div class="chat"><div class="chat-head"><h3>채팅</h3><button class="icon-btn" data-act="modal-close" aria-label="닫기">' + ic('x', 28) + '</button></div>' +
       '<div class="chat-list" id="chat-list">' + chatItemsHtml(v) + '</div>' +
       '<div class="chat-compose"><select id="chat-to" aria-label="받는 사람">' + chatToOptions(v) + '</select>' +
       '<div class="chat-row"><textarea id="chat-in" rows="1" maxlength="300" placeholder="메시지 입력" enterkeyhint="send"></textarea>' +
@@ -1339,9 +1444,10 @@
   function chatOnView(v) {
     var list = chatList(v), last = list.length ? list[list.length - 1].i : 0;
     if (S.chatGid !== v.gid) {   // first view of this room: restore what was already read, no toasts for history
+      var cont = S.chatGid && (S.chatRead || 0) <= last && list.length && v.phase === 'lobby';   // 같은 방에서 새 판
       S.chatGid = v.gid;
       var saved = lsGet('tn.chatread');
-      S.chatRead = saved && saved.gid === v.gid ? saved.i : 0;
+      S.chatRead = saved && saved.gid === v.gid ? saved.i : cont ? S.chatRead || 0 : 0;
       S.chatToastI = last;
     }
     var l = chatOpenEl();
@@ -1353,6 +1459,7 @@
         if (nearEnd) l.scrollTop = l.scrollHeight;
       }
       chatMarkRead(v);
+      patch('#g-bar', headerHtml(v));   // 창을 열어 둔 채 받은 메시지는 읽은 것이니 숫자를 지운다
       var sel = document.getElementById('chat-to');
       if (sel && sel.__np !== v.players.length) { sel.innerHTML = chatToOptions(v); sel.__np = v.players.length; }
       S.chatToastI = last;
@@ -1369,25 +1476,27 @@
     }
   }
 
+  // 아래쪽 이동 줄. 단서에는 아직 안 읽은 수를, 진행에는 나를 기다린다는 표시를 단다.
   function tabsHtml(v) {
     if (!reached('brief')) return '';
     var t = [['main', '진행'], ['me', '내 캐릭터'], ['clues', '단서'], ['people', '인물'], ['log', '기록']];
-    var badge = v.mine.length + v.seen.length;
+    var fresh = reached('result') ? 0 : unreadClues(v).length, wait = waitingOnMe(v);
     return t.map(function (x) {
-      return '<button class="tab ' + (S.tab === x[0] ? 'on' : '') + '" data-act="tab" data-tab="' + x[0] + '">' + x[1] +
-        (x[0] === 'clues' && badge ? '<span class="tab-n">' + badge + '</span>' : '') + '</button>';
+      var on = S.tab === x[0];
+      return '<button class="tab ' + (on ? 'on' : '') + '" data-act="tab" data-tab="' + x[0] + '"' + (on ? ' aria-current="page"' : '') + '><span class="tab-i">' + ic(x[0], 26) +
+        (x[0] === 'clues' && fresh ? '<em class="tab-n" aria-label="새 단서 ' + fresh + '개">' + fresh + '</em>' : '') +
+        (x[0] === 'main' && wait && !on ? '<em class="tab-n dot" aria-label="할 일이 있어요"></em>' : '') + '</span>' + x[1] + '</button>';
     }).join('');
   }
 
   function bannerHtml(v) {
     var msgs = [];
     if (S.conn === 'closed' || S.conn === 'connecting') {
-      msgs.push(IS_HOST ? '게임 서버에 다시 연결하는 중…' : '연결이 끊겼어요. 다시 연결하는 중…');
+      msgs.push(IS_HOST ? '게임 서버에 다시 연결하는 중이에요' : WEB && S.find && (S.find.st === 'away' || S.find.st === 'waiting') ? '방장이 잠시 자리를 비웠어요. 돌아오면 이어져요.' : '연결이 끊겼어요. 다시 연결하는 중이에요.');
     }
+    if (verMismatch(v) && v.phase !== 'end') msgs.push(v.hv ? '방장과 버전이 달라요(방장 ' + v.hv + ', 나 ' + APP_VER + '). 글이 다르게 보일 수 있어요.' : '방장이 예전 버전을 쓰고 있어요. 글이 다르게 보일 수 있어요.');
     var off = v.players.filter(function (p) { return !p.on; });
-    if (off.length && v.phase !== 'end') {
-      msgs.push(off.map(function (p) { return p.name; }).join(', ') + '님 연결 끊김');
-    }
+    if (off.length && v.phase !== 'end') msgs.push(off.map(function (p) { return p.name; }).join(', ') + '님의 연결이 끊겼어요');
     return msgs.map(function (m) { return '<div class="banner-i">' + esc(m) + '</div>'; }).join('');
   }
 
@@ -1400,7 +1509,7 @@
       case 'lobby': return mainLobby(v);
       case 'prologue': return mainPrologue(v);
       case 'select': return mainSelect(v);
-      case 'brief': return '<div class="notice">다른 사람에게 화면을 보여주지 마세요. 이 내용은 나중에도 "내 캐릭터" 탭에서 다시 볼 수 있어요.</div>' + characterSheet(v.me.cid);
+      case 'brief': return nowBox('내 캐릭터를 읽어 주세요', '나만 보는 내용이에요. 다른 사람에게 화면을 보여주지 마세요. 나중에도 아래 <b>내 캐릭터</b>에서 다시 볼 수 있어요.') + characterSheet(v.me.cid);
       case 'intro': return mainIntro(v);
       case 'inv1': case 'inv2': return mainInv(v);
       case 'disc1': case 'disc2': return mainDisc(v);
@@ -1413,122 +1522,346 @@
   }
 
   // ---------------------------------------------------------------- phases
+  // 선 아이콘 (24×24, 색은 글자색을 따른다)
+  var ICON = {
+    main: '<path d="M6 21V4h12l-2.2 4L18 12H6"/>',
+    me: '<rect x="4" y="3.5" width="16" height="17" rx="3"/><circle cx="12" cy="10" r="2.7"/><path d="M7.4 17.2c.8-2.3 2.4-3.4 4.6-3.4s3.8 1.1 4.6 3.4"/>',
+    clues: '<circle cx="10.5" cy="10.5" r="6.2"/><path d="M15.2 15.2l5.3 5.3"/>',
+    people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5c.7-3.4 2.8-5.2 6-5.2s5.3 1.8 6 5.2"/><path d="M15.6 5.6a3.2 3.2 0 0 1 0 5.8M17.4 14.7c2 .7 3.2 2.3 3.6 4.8"/>',
+    log: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+    chat: '<path d="M4 5h16v11H10.5L6 19.8V16H4z"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    next: '<path d="M9 5l7 7-7 7"/>',
+    zoom: '<circle cx="10.5" cy="10.5" r="6.2"/><path d="M15.2 15.2l5.3 5.3M10.5 8v5M8 10.5h5"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
+    globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.5 3.8 5.300 3.800 8.500S14.600 18 12 20.500C9.400 18 8.200 15.200 8.200 12S9.400 6 12 3.500z"/>',
+    wifi: '<path d="M3.5 9.500c5-4.600 12-4.600 17 0M6.600 13c3.200-2.900 7.600-2.900 10.800 0M9.700 16.400c1.400-1.200 3.200-1.200 4.600 0"/><path d="M12 19.500h.01"/>',
+    door: '<path d="M6 20.500V4.500h9.500v16M3.500 20.500h17M15.500 6.500H18v14"/><path d="M12.300 12.500h.01"/>',
+    help: '<circle cx="12" cy="12" r="8.500"/><path d="M9.600 9.600c.2-1.500 1.200-2.300 2.500-2.300 1.400 0 2.400.9 2.400 2.100 0 1.800-2.500 2-2.500 3.900"/><path d="M12 16.600h.01"/>',
+    link: '<path d="M10 14l4-4M8.500 11.500l-2.300 2.300a3.400 3.400 0 0 0 4.800 4.800l2.300-2.300M15.500 12.500l2.300-2.300A3.400 3.400 0 0 0 13 5.400l-2.300 2.300"/>',
+    qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.500v2.500H14zM20 14v6h-6M20 20h.01"/>',
+    dice: '<rect x="4" y="4" width="16" height="16" rx="3.500"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01"/>',
+    gift: '<path d="M4 12h12M12 7l5 5-5 5M20.500 5v14"/>',
+    eye: '<path d="M2.500 12C5 7.700 8.200 5.500 12 5.500s7 2.200 9.500 6.500c-2.500 4.300-5.700 6.500-9.500 6.500S5 16.300 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>',
+    reload: '<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 4v4h-4"/>',
+    home: '<path d="M4 11l8-7 8 7v9h-5.500v-5.500h-5V20H4z"/>'
+  };
+  function ic(n, size) { return '<svg class="ic" viewBox="0 0 24 24" width="' + (size || 24) + '" height="' + (size || 24) + '" aria-hidden="true">' + ICON[n] + '</svg>'; }
+  // 판이 어디까지 왔는지: 사건의 시작부터 진상까지. 진행한 만큼 달이 차오른다.
+  var STEPS = [
+    ['prologue', '사건이 어떻게 일어났는지 함께 읽어요.'],
+    ['select', '공개 소개를 보고 연기할 인물을 골라요.'],
+    ['brief', '나만 보는 이야기와 비밀, 미션을 읽어요.'],
+    ['intro', '한 명씩 1분 안팎으로 내 인물을 소개해요.'],
+    ['inv1', '카드로 순서를 정하고, 한 명씩 장소를 골라 단서를 얻어요.'],
+    ['disc1', '그날 밤 행적과 단서를 맞춰 봐요.'],
+    ['event', '새로 밝혀진 사실을 읽어요.'],
+    ['inv2', '새로 나타난 단서까지 한 번 더 조사해요.'],
+    ['disc2', '범인이 누구인지 마지막으로 이야기해요.'],
+    ['vote', '범인을 지목하고 추가 질문에 답해요.'],
+    ['result', '누가 지목됐는지 확인해요.'],
+    ['end', '사건의 진상과 점수를 봐요.']
+  ];
+  function stepIdx(ph) {
+    if (ph === 'runoff') ph = 'vote';
+    for (var i = 0; i < STEPS.length; i++) if (STEPS[i][0] === ph) return i;
+    return -1;
+  }
+  // k: 0 = 그믐, 1 = 보름
+  function moonSvg(k, cls) {
+    var a = (Math.abs(1 - 2 * k) * 10).toFixed(2);
+    return '<svg class="moon ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true"><circle class="moon-d" cx="12" cy="12" r="10"/>' +
+      (k <= 0 ? '' : k >= 1 ? '<circle class="moon-l" cx="12" cy="12" r="10"/>' : '<path class="moon-l" d="M12 2A10 10 0 0 1 12 22A' + a + ' 10 0 0 ' + (k < 0.5 ? 0 : 1) + ' 12 2Z"/>') + '</svg>';
+  }
+  function openSteps() {
+    var v = S.view;
+    if (!v) return;
+    var cur = stepIdx(v.phase);
+    openModal('<h3>진행 순서</h3><ol class="steps-l">' + STEPS.map(function (s, i) {
+      return '<li class="' + (i < cur ? 'past' : i === cur ? 'cur' : '') + '">' + moonSvg((i + 1) / STEPS.length) + '<div><b>' + esc(i === cur ? PN[v.phase] : PN[s[0]]) + '</b>' + (i === cur ? '<span class="tag me">지금</span>' : '') +
+        '<p>' + esc(s[1]) + '</p></div></li>';
+    }).join('') + '</ol><button class="btn primary wide" data-act="modal-close">확인</button>');
+    var el = document.querySelector('.steps-l .cur');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+  }
+  // 글자 크기: 화면 전체에 적용되고 이 기기에 저장된다.
+  var FS_NAME = ['작게', '보통', '크게', '아주 크게'];
+  function fsNow() { var n = lsGet('tn.fs'); return n === 0 || n === 2 || n === 3 ? n : 1; }
+  function applyFs() { document.documentElement.className = 'fs' + fsNow(); }
+  function displayHtml() {
+    var n = fsNow();
+    return '<h3>글자 크기</h3><div class="segs fs-segs">' + FS_NAME.map(function (t, i) {
+      return '<button class="seg ' + (n === i ? 'on' : '') + '" data-act="fs" data-n="' + i + '"><b style="font-size:' + [16, 20, 24, 29][i] + 'px">가</b><span>' + t + '</span></button>';
+    }).join('') + '</div><p class="fs-sample">단서와 이야기, 목록이 모두 이 크기로 보여요.</p>' +
+      (S.screen === 'game' ? '<button class="btn wide" data-act="read">지금 화면을 글로만 보기</button>' : '') +
+      '<button class="btn primary wide" data-act="modal-close">확인</button>';
+  }
+  // 누르면 전체 화면으로 커지는 사진
+  function photoBtn(src, cls, alt, big, y) {
+    return src ? '<button type="button" class="ph-btn ' + cls + '" data-act="photo" data-src="' + esc(src) + '" data-alt="' + esc(alt || '') + '" aria-label="' + esc((alt ? alt + ' ' : '') + '사진 크게 보기') + '">' +
+      '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async"' + (y != null ? ' style="object-position:50% ' + y + '%"' : '') + ' onerror="this.parentNode.remove()"><span class="ph-z">' + ic('zoom', big ? 22 : 18) + (big ? '크게 보기' : '') + '</span></button>' : '';
+  }
+  function closePhoto() { var p = document.querySelector('.pz'); if (p) { p.parentNode.removeChild(p); return true; } return false; }
+  // 사람 얼굴 (사진이 없으면 이름 첫 글자)
+  function face(cid, name, cls) {
+    var src = cid ? imgSrc(viewSid(), 'char', cid) : '';
+    return '<span class="face ' + (cls || '') + '">' + (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async" onerror="this.remove()">' : '') + '<i>' + esc(String(name || '?').slice(0, 1)) + '</i></span>';
+  }
+  function duo(act, icon, title, sub, cls, extra) {
+    return '<button class="btn duo ' + (cls || '') + '" data-act="' + act + '"' + (extra || '') + '>' + ic(icon, 28) + '<span><b>' + title + '</b><small>' + sub + '</small></span></button>';
+  }
+  function homeTiles() {
+    var n = friends().length;
+    return '<div class="tiles"><button class="tile" data-act="friends">' + ic('people', 26) + '<span>친구' + (n ? ' ' + n + '명' : '') + '</span></button>' +
+      '<button class="tile" data-act="rules">' + ic('help', 26) + '<span>게임 방법</span></button>' +
+      '<button class="tile" data-act="disp"><b class="ga">가</b><span>글자 크기</span></button></div>';
+  }
+  function pageHead(t) { return '<div class="page-head"><button type="button" class="icon-btn" data-act="home" aria-label="뒤로">' + ic('back', 28) + '</button><h2>' + t + '</h2></div>'; }
+  function codeForm() {
+    return '<form class="card" data-form="code"><h3>' + (IN_APP && !NET ? '인터넷 방 코드' : '방 코드') + '</h3><p class="muted">방장에게 받은 6자리 코드를 입력하세요.</p>' +
+      '<input id="rcode" class="code-in" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7P2QX" aria-label="방 코드">' +
+      '<button class="btn primary big" type="submit">참가하기</button></form>';
+  }
+  function setupFoot(n) {
+    var ok = S.setupSid && SC[S.setupSid] && SC[S.setupSid].players === n;
+    return '<div class="foot-in"><p class="foot-t">' + (ok ? '고른 사건 <b class="serif">' + esc(SC[S.setupSid].title) + '</b>' : '사건을 골라 주세요') + '</p>' +
+      '<button class="btn primary big" type="submit"' + (ok ? '' : ' disabled') + '>이 사건으로 방 열기</button></div>';
+  }
+  function setupN() { return S.setupCount || (S.setupSid && SC[S.setupSid] ? SC[S.setupSid].players : 3); }
+  // 사건을 고를 때 목록 전체를 다시 그리지 않고 표시만 바꾼다 (보던 자리가 움직이지 않게)
+  function pickSetup(sid, scroll) {
+    S.setupSid = sid;
+    var hit = null;
+    Array.prototype.forEach.call(document.querySelectorAll('.setup .case'), function (b) {
+      var on = b.getAttribute('data-sid') === sid;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+      if (on) hit = b;
+    });
+    var f = document.getElementById('setup-foot');
+    if (!hit || !f) { render(); return; }
+    f.innerHTML = setupFoot(setupN());
+    $('#app').__html = null;
+    if (scroll && hit.scrollIntoView) hit.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  // 다른 사람은 모두 마쳤고 나만 남았거나, 내가 조사할 차례
+  function waitingOnMe(v) {
+    if (v.phase === 'vote' || v.phase === 'runoff') return !v.vote.mine && v.vote.done.length > 0;
+    if (myTurn(v)) return true;
+    if (v.phase === 'end' || v.me.ready) return false;
+    return v.players.length > 1 && v.players.every(function (p) { return p.pid === v.me.pid || p.ready || !p.on; }) && v.players.some(function (p) { return p.ready; });
+  }
+  // 화면 맨 위의 "지금 할 일"
+  function nowBox(title, body, cls) { return '<section class="now ' + (cls || '') + '"><h2 class="serif">' + title + '</h2>' + (body ? '<p>' + body + '</p>' : '') + '</section>'; }
+  function actionCard(title, body, btn) { return '<section class="card line-card"><div><b>' + title + '</b><p>' + body + '</p></div>' + btn + '</section>'; }
+  // 지금 조사하는 사람 다음부터 세어, 내 앞에 몇 명이 남았는지
+  function turnsAhead(v) {
+    var t = v.turn, o = t.order, i = o.indexOf(t.cur), n = 0;
+    for (var k = 0; k < o.length; k++) {
+      var pid = o[(i + k) % o.length];
+      if (pid === v.me.pid) return n;
+      if (k === 0 || (t.stop.indexOf(pid) < 0 && (t.left[pid] || 0) > 0)) n++;
+    }
+    return n;
+  }
+  // 읽은 단서 표시 (이 기기에만 저장). 다른 사람이 공개했는데 아직 안 열어 본 단서를 놓치지 않게 한다.
+  function readClues() { var r = lsGet('tn.cread'); return r && S.view && r.g === S.view.gid && Array.isArray(r.c) ? r.c : []; }
+  function markClue(cid) {
+    var c = readClues();
+    if (!S.view || c.indexOf(cid) >= 0) return;
+    lsSet('tn.cread', { g: S.view.gid, c: c.concat(cid) });
+  }
+  // 목록에 보이는 순서 그대로의 단서 번호들. 새로 얻은 것이 위로 온다.
+  function clueIds(v, kind) {
+    var id = function (x) { return x.c; }, mine = v.mine.map(id).reverse(), pub = v.pub.map(id).reverse(), seen = v.seen.map(id).reverse();
+    var start = (chOf(v.me.cid) || {}).start || [];
+    if (kind === 'mine') return mine;
+    if (kind === 'pub') return pub;
+    if (kind === 'seen') return seen;
+    if (kind === 'start') return start.slice();
+    if (kind === 'got') return mine.filter(function (c) { return start.indexOf(c) < 0; });
+    return mine.concat(pub.filter(function (c) { return mine.indexOf(c) < 0; }), seen);
+  }
+  function unreadClues(v) { var r = readClues(); return clueIds(v, 'all').filter(function (c) { return r.indexOf(c) < 0; }); }
+  // 이 단서를 지금 누가 알고 있는지
+  function clueState(cid) {
+    var v = S.view, i;
+    for (i = 0; i < v.pub.length; i++) if (v.pub[i].c === cid) return ['pub', v.pub[i].by === v.me.pid ? '내가 공개' : whoShort(v.pub[i].by) + ' 공개', true];
+    for (i = 0; i < v.mine.length; i++) if (v.mine[i].c === cid) return ['own', '공개 안 함', false];
+    for (i = 0; i < v.seen.length; i++) if (v.seen[i].c === cid) return ['seen', whoShort(v.seen[i].o) + '의 단서', false];
+    return ['pub', '', true];
+  }
+  function clueList(ids, list) { return '<div class="clues">' + ids.map(function (c) { return clueRow(c, list); }).join('') + '</div>'; }
+  function topClue() { var m = modals[modals.length - 1]; return m && m.clue ? m : null; }
+  function turnClue(d) {
+    var m = topClue();
+    if (!m || !m.clue.list) return;
+    var i = m.clue.list.indexOf(m.clue.c) + d;
+    if (i < 0 || i >= m.clue.list.length) return;
+    m.clue.c = m.clue.list[i]; m.clue.note = ''; m.clue.fresh = false;
+    drawClue(m, d);
+  }
+  function drawClue(m, dir) {
+    var k = m.clue, cid = k.c, c = clueOf(cid), v = S.view, st = clueState(cid), src = clueSource(cid), img = imgSrc(v.sid, 'clue', cid);
+    var owned = v.mine.some(function (x) { return x.c === cid; }), can = owned && CLUE_PHASES[v.phase], i = k.list ? k.list.indexOf(cid) : -1;
+    var where = /의 소지품$/.test(src) || src === '새로운 사실' ? src : src + '에서 찾았어요';
+    var stat = st[0] === 'pub' ? (st[1] ? st[1].replace(/ 공개$/, '') === '내가' ? '내가 모두에게 공개한 단서예요.' : ig(st[1].replace(/ 공개$/, '')) + ' 모두에게 공개한 단서예요.' : '')
+      : owned ? (k.fresh ? '아직 나만 아는 단서예요.' : '아직 모두에게 공개하지 않은 단서예요.') : ig(st[1].replace(/의 단서$/, '')) + ' 가진 단서예요. 모두에게 공개되지는 않았어요.';
+    markClue(cid);
+    var box = m.el.querySelector('.sheet-m');
+    box.innerHTML = '<div class="cp"><div class="cp-top"><button class="icon-btn" data-act="modal-close" aria-label="닫기">' + ic('x', 28) + '</button><span class="cp-n">' + (k.list ? '<b>' + (i + 1) + '</b> / ' + k.list.length : '단서') + '</span>' +
+      '<button class="icon-btn ga-btn" data-act="disp" aria-label="글자 크기"><b class="ga">가</b></button></div>' +
+      '<div class="cp-body"><article class="paper' + (k.fresh ? ' fresh' : '') + (dir ? dir > 0 ? ' in-r' : ' in-l' : '') + (img ? ' has-ph' : '') + '">' + photoBtn(img, 'clue-ph', c.title, true, (clueFocus(cid) || [])[3]) +
+      '<div class="paper-in">' + (k.note ? '<div class="paper-note">' + esc(k.note) + '</div>' : '') + '<h2 class="paper-t serif">' + esc(c.title) + '</h2><p class="paper-src">' + esc(where) + '</p>' +
+      '<div class="paper-x">' + paras(c.text) + '</div>' + (stat ? '<p class="paper-st">' + esc(stat) + '</p>' : '') + '</div></article></div>' +
+      '<div class="cp-foot">' + (can ? '<div class="clue-actions' + (st[2] ? ' one' : '') + '">' + (st[2] ? '' : '<button class="btn primary big" data-act="pub" data-c="' + cid + '">모두에게 공개하기</button><button class="btn" data-act="show" data-c="' + cid + '">한 사람에게 보여주기</button>') +
+        '<button class="btn" data-act="give" data-c="' + cid + '">건네주기</button></div>' : '') +
+      (k.list ? '<div class="cp-nav"><button class="btn" data-act="cprev"' + (i <= 0 ? ' disabled' : '') + '>' + ic('back', 22) + '이전</button><button class="btn" data-act="cnext"' + (i >= k.list.length - 1 ? ' disabled' : '') + '>다음' + ic('next', 22) + '</button></div>'
+        : '<button class="btn wide' + (can && !st[2] ? '' : ' primary') + '" data-act="modal-close">' + (can && !st[2] ? '나만 알고 있기' : '닫기') + '</button>') + '</div></div>';
+    var b = box.querySelector('.cp-body');
+    if (b) b.scrollTop = 0;
+    if (S.view) { patch('#g-tabs', tabsHtml(S.view)); }
+  }
+  // ---- 인물과 메모 (메모는 이 기기에만 저장)
+  function memoAll() { var m = lsGet('tn.memo'); return m && S.view && m.g === S.view.gid && m.m ? m.m : {}; }
+  function memoSet(id, t) {
+    if (!S.view) return;
+    var m = memoAll();
+    if (t.trim()) m[id] = t; else delete m[id];
+    lsSet('tn.memo', { g: S.view.gid, m: m });
+  }
+  function memoBox(id, ph) { return '<textarea class="memo" data-memo="' + id + '" rows="1" maxlength="1000" placeholder="' + ph + '" aria-label="' + ph + '">' + esc(memoAll()[id] || '') + '</textarea>'; }
+  function growMemos() { Array.prototype.forEach.call(document.querySelectorAll('.memo'), function (t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 400) + 'px'; }); }
+  // ---- 기록: 단계별로 묶고 최근 것이 위로 온다. 실제 시각은 사건 속 시각과 헷갈려서 쓰지 않는다.
+  function nameJ(pid, pair) { var n = whoShort(pid); return '<b>' + esc(n) + '</b>' + esc(E.josa(n, pair).slice(n.length)); }
+  // 종이 사진은 글씨가 있는 자리를 보여 준다 (img/index.js의 f: 작은 그림 너비%, x%, y%, 큰 그림 y%)
+  function clueFocus(cid) { var e = IMGX[viewSid()]; return (e && e.f && e.f[cid]) || null; }
+  // 대기실에서 사건 바꾸기: 모인 사람 수보다 적은 인원의 사건은 고를 수 없다
+  function scenModal(v) {
+    var have = v.players.length, n = S.scenN || SC[v.sid].players;
+    return '<h3>다른 사건 고르기</h3><div class="segs">' + [3, 4, 5].map(function (c) {
+      return '<button class="seg ' + (n === c ? 'on' : '') + '" data-act="scen-n" data-n="' + c + '"' + (c < have ? ' disabled' : '') + '><b>' + c + '명</b><span>' + (c < have ? '인원이 넘쳐요' : '사건 ' + scenariosFor(c).length + '개') + '</span></button>';
+    }).join('') + '</div><div class="cases">' + (scenariosFor(n).map(function (sid) { return scenCard(sid, 'scen-pick', sid === v.sid); }).join('') || '<p class="empty-msg">' + n + '명 사건이 아직 없어요.</p>') + '</div>';
+  }
+  // @new
   function mainLobby(v) {
-    var sc = SC[v.sid], have = v.players.length;
-    var html = '<section class="card scen-card"><div class="eyebrow">' + sc.players + '인용 사건</div>' +
-      '<h2 class="serif">' + esc(sc.title) + '</h2><div class="muted small">약 ' + sc.minutes + '분 · 캐릭터 ' + sc.players + '명</div>' +
-      (v.me.host ? '<button class="btn ghost sm" data-act="scen">다른 사건으로 바꾸기</button>' : '') + '</section>';
-    if (v.me.host) html += joinPanel();
+    var sc = SC[v.sid], have = v.players.length, need = sc.players - have, cover = imgSrc(v.sid, 'cover');
+    var caseCard = '<section class="lob-case">' + (cover ? photoBtn(cover, 'lob-img', '') : '') + '<div class="lob-b"><h2 class="serif">' + esc(sc.title) + '</h2><p>' + sc.players + '명이 함께하는 약 ' + sc.minutes + '분짜리 사건이에요.</p>' +
+      (v.me.host ? '<button class="btn sm" data-act="scen">다른 사건 고르기</button>' : '') + '</div></section>', html = '', boss = v.me.host;
+    var kn = v.players.filter(function (p) { return p.kn; }), old = v.players.filter(function (p) { return p.old; });
+    if (kn.length) html += '<div class="alert red"><b>이미 아는 사건이에요.</b> ' + esc(kn.map(function (p) { return p.name; }).join(', ')) + '님이 이 사건을 해 봤어요. 범인을 알고 있으니 다른 사건을 추천해요.' +
+      (v.me.host ? '<button class="btn primary wide" data-act="scen-fresh">아무도 안 해 본 사건으로 바꾸기</button>' : '') + '</div>';
+    if (boss && need > 0) html += joinPanel();   // 방장은 친구 부르기가 먼저, 참가자는 어떤 사건인지가 먼저
+    if (!boss) html = caseCard + html;
     var rows = v.players.map(function (p) {
-      return '<li><span class="dot ' + (p.on ? 'on' : 'off') + '"></span><span class="pname">' + esc(p.name) + '</span>' +
-        (p.host ? '<span class="tag">방장</span>' : '') + (p.pid === v.me.pid ? '<span class="tag me">나</span>' : '') +
-        '<span class="grow"></span>' + (p.ready ? '<span class="ok">준비 ✓</span>' : '') +
-        (v.me.host && !p.host ? '<button class="link" data-act="kick" data-pid="' + p.pid + '">내보내기</button>' : '') + '</li>';
+      return '<li>' + face('', p.name, p.on ? 'on' : 'off') + '<span class="p-b"><b class="pname">' + esc(p.name) + '</b>' +
+        '<small>' + [p.pid === v.me.pid ? '나' : '', p.host ? '방장' : '', p.kn ? '해 본 사건' : '', p.old ? '버전 다름' : '', p.on ? '' : '연결 끊김'].filter(Boolean).join(', ') + '</small></span>' +
+        (p.ready ? '<span class="ok">' + ic('check', 22) + '준비</span>' : '') +
+        (v.me.host && !p.host ? '<button class="btn sm ghost" data-act="kick" data-pid="' + p.pid + '">내보내기</button>' : '') +
+        (p.pid === v.me.pid && !v.me.host ? '<button class="btn sm ghost" data-act="rename">이름 바꾸기</button>' : '') + '</li>';
     }).join('');
-    for (var i = have; i < sc.players; i++) rows += '<li class="empty"><span class="dot"></span><span class="pname">빈자리</span></li>';
-    html += '<section class="card"><div class="row-between"><h3>참가자</h3><span class="badge">' + have + ' / ' + sc.players + '</span></div>' +
-      '<ul class="plist">' + rows + '</ul>' + (!v.me.host ? '<button class="link" data-act="rename">이름 바꾸기</button>' : '') + '</section>';
-    if (have < sc.players) html += '<p class="hint">' + (sc.players - have) + '명이 더 들어와야 시작할 수 있어요.</p>';
-    if (roomCodeNow() && have < sc.players) html += '<section class="card tut-card"><div><b>친구 초대</b><div class="muted small">친구 목록에서 골라 이 방으로 불러요.</div></div><button class="btn sm primary" data-act="fr-invite">친구 초대</button></section>';
-    if (v.players.some(function (p) { return p.pid !== v.me.pid && p.fc && !isFriend(p.fc); })) html += '<section class="card tut-card"><div><b>함께하는 사람</b><div class="muted small">같이 하는 사람을 친구로 추가해 두면 다음에 바로 초대할 수 있어요.</div></div><button class="btn sm" data-act="fr-room">친구 추가</button></section>';
-    html += '<section class="card tut-card"><div><b>처음 해 보나요?</b><div class="muted small">1분이면 규칙을 알 수 있어요.</div></div><button class="btn sm" data-act="tut-open">1분 안내 보기</button></section>';
+    for (var i = have; i < sc.players; i++) rows += '<li class="empty">' + '<span class="face none"><i></i></span><span class="p-b">빈자리</span></li>';
+    html += '<section class="card"><h3>모인 사람 ' + have + '/' + sc.players + '</h3><ul class="plist">' + rows + '</ul></section>';
+    if (boss) html += caseCard + (need <= 0 ? joinPanel(true) : '');
+    if (old.length) html += '<div class="alert">' + esc(old.map(function (p) { return p.name; }).join(', ')) + '님은 다른 버전을 쓰고 있어요. 서로 다른 글이 보일 수 있으니 시작하기 전에 앱을 업데이트하거나 페이지를 새로 열어 주세요.' +
+      (v.me.host ? '<button class="btn sm wide" data-act="ver-help">업데이트 방법 보기</button>' : '') + '</div>';
+    if (v.me.host && WEB && !wakeOK()) html += '<div class="alert">이 브라우저는 화면 꺼짐을 막을 수 없어요. 방장 폰 화면이 꺼지면 모두 멈추니, 설정에서 화면 자동 꺼짐 시간을 길게 해 주세요.</div>';
+    if (!v.me.host && roomCodeNow() && need > 0) html += actionCard('친구 부르기', '친구 목록에서 골라 이 방으로 불러요.', '<button class="btn sm" data-act="fr-invite">초대</button>');
+    if (v.players.some(function (p) { return p.pid !== v.me.pid && p.fc && !isFriend(p.fc); })) html += actionCard('함께하는 사람과 친구 맺기', '다음에 바로 초대할 수 있어요.', '<button class="btn sm" data-act="fr-room">친구 추가</button>');
+    html += actionCard('처음 해 보나요?', '그림으로 1분이면 규칙을 알 수 있어요.', '<button class="btn sm" data-act="tut-open">보기</button>');
     return html;
   }
 
-  function joinPanel() {
+  function joinPanel(small) {
     if (WEB) {
-      return '<section class="card join-card"><h3>초대하기</h3>' +
-        '<div class="room-code"><small>방 코드</small><b>' + esc(ROOM_CODE) + '</b></div>' +
-        '<div class="qr">' + qrSvg(inviteUrl()) + '</div>' +
-        '<button class="btn primary wide" data-act="invite">초대 링크 보내기</button>' +
-        '<button class="btn ghost wide" data-act="copy-code">코드만 복사</button>' +
-        ul(['친구가 **링크를 누르면** 바로 들어와요. 앱 없이 휴대폰 브라우저로 돼요(아이폰 가능).', '**앱이 있으면** 앱 → **방 참가하기**에서 코드를 입력해요. 브라우저 사이트에서도 같은 코드로 들어와요.', '방장은 이 화면을 켜 두세요. 링크를 보내러 잠깐 다른 앱에 다녀와도 괜찮아요.'], 'steps') +
-        '</section>';
+      var c = ROOM_CODE || '', qr = S.showQr;
+      return '<section class="card join-card"><h3>친구 부르기</h3>' +
+        '<button class="room-code" data-act="copy-code" aria-label="방 코드 복사"><small>방 코드</small><b>' + esc(c.slice(0, 3)) + '<i></i>' + esc(c.slice(3)) + '</b><span>눌러서 복사</span></button>' +
+        '<button class="btn primary big" data-act="invite">' + ic('link', 24) + '초대 링크 보내기</button>' +
+        '<div class="row2"><button class="btn" data-act="qr">' + ic('qr', 22) + (qr ? 'QR 접기' : 'QR 보기') + '</button><button class="btn" data-act="fr-invite">' + ic('people', 22) + '친구 목록</button></div>' +
+        (qr ? '<div class="qr">' + qrSvg(inviteUrl()) + '</div>' : '') +
+        (small ? '' : '<p class="muted">링크를 누르면 앱 없이 바로 들어와요. 앱에서는 <b>방 참가하기</b>에 코드를 넣어요. 게임이 끝날 때까지 방장은 이 화면을 켜 두세요.</p>') + '</section>';
     }
     var urls = hostUrls();
     if (IN_APP && !urls.length) {
-      return '<section class="card join-card"><h3>참가 방법</h3><div class="alert red">와이파이나 핫스팟에 연결되어 있지 않아요. 와이파이에 연결하거나 이 폰의 핫스팟을 켠 뒤 다시 확인해 주세요.</div>' +
-        '<button class="btn ghost sm" data-act="refresh">다시 확인</button></section>';
+      return '<section class="card join-card"><h3>친구 부르기</h3><div class="alert red">와이파이나 핫스팟에 연결되어 있지 않아요. 와이파이에 연결하거나 이 폰의 핫스팟을 켠 뒤 다시 확인해 주세요.</div>' +
+        '<button class="btn wide" data-act="refresh">다시 확인</button></section>';
     }
     var url = urls[0];
-    return '<section class="card join-card"><h3>참가 방법</h3>' +
+    return '<section class="card join-card"><h3>친구 부르기</h3>' +
       '<div class="qr">' + qrSvg(url) + '</div><div class="addr">' + esc(url.replace(/^http:\/\//, '').replace(/\/$/, '')) + '</div>' +
-      ul(['모두 **같은 와이파이**(또는 이 폰의 핫스팟)에 연결', '**앱이 있으면** 앱에서 "방 참가하기"', '**앱이 없으면** 카메라로 QR을 찍어 브라우저로 참가 (아이폰도 가능)'], 'steps') +
-      (urls.length > 1 ? '<div class="muted small">다른 주소: ' + urls.slice(1).map(function (u) { return esc(u.replace(/^http:\/\//, '').replace(/\/$/, '')); }).join(', ') + '</div>' : '') +
-      '</section>';
+      ul(['모두 **같은 와이파이**나 이 폰의 핫스팟에 연결해요.', '**앱이 있으면** 앱에서 "방 참가하기"를 눌러요.', '**앱이 없으면** 카메라로 QR을 찍어요. 아이폰도 돼요.'], 'bul') +
+      (urls.length > 1 ? '<p class="muted">다른 주소: ' + urls.slice(1).map(function (u) { return esc(u.replace(/^http:\/\//, '').replace(/\/$/, '')); }).join(', ') + '</p>' : '') + '</section>';
   }
 
   function factCards(facts) {
-    return arr(facts).map(function (f) {
-      return '<div class="fact"><div class="fact-t serif">' + esc(f.title) + '</div>' + paras(f.text) + '</div>';
-    }).join('');
+    return '<div class="facts">' + arr(facts).map(function (f) {
+      return '<section class="fact"><h4 class="serif">' + esc(f.title) + '</h4>' + paras(f.text) + '</section>';
+    }).join('') + '</div>';
   }
 
   function mainPrologue(v) {
-    var sc = SC[v.sid];
-    return imgTag(imgSrc(v.sid, 'cover'), 'hero-img', sc.title) +
-      '<section class="title-card"><div class="eyebrow">' + esc(sc.genre) + '</div><h1 class="serif">' + esc(sc.title) + '</h1>' +
-      '<div class="sub">' + esc(sc.place) + '</div></section>' +
+    var sc = SC[v.sid], cover = imgSrc(v.sid, 'cover');
+    return (cover ? photoBtn(cover, 'hero', sc.title) : '') +
+      '<section class="title-card"><h1 class="serif">' + esc(sc.title) + '</h1><p>' + esc(sc.place) + '</p></section>' +
       '<article class="prose">' + paras(sc.prologue) + '</article>' +
       '<h3 class="sec">모두가 알고 있는 사실</h3>' + factCards(sc.facts) +
-      '<p class="hint">한 명이 소리 내어 읽어도 좋아요. 다 읽으면 캐릭터를 고르러 가요.</p>';
+      '<p class="hint">한 명이 소리 내어 읽어 주면 더 좋아요.</p>';
   }
 
   function mainSelect(v) {
     var sc = SC[v.sid];
     var cards = sc.chars.map(function (c) {
-      var owner = plByChar(c.id), mine = owner && owner.pid === v.me.pid, taken = owner && !mine;
-      return '<button class="char-card ' + (mine ? 'mine' : '') + (taken ? ' taken' : '') + '" data-act="pick" data-c="' + c.id + '"' + (taken ? ' disabled' : '') + '>' +
-        (imgSrc(v.sid, 'char', c.id) ? '<div class="cc-row">' + imgTag(imgSrc(v.sid, 'char', c.id), 'portrait', c.name) + '<div class="cc-txt">' : '<div>') +
-        '<div class="cc-top"><span class="cc-name serif">' + esc(c.name) + '</span><span class="cc-tag">' + esc(c.tag) + '</span></div>' +
-        '<p>' + fmt(c.pub) + '</p>' + (imgSrc(v.sid, 'char', c.id) ? '</div></div>' : '</div>') +
-        '<div class="cc-foot">' + (mine ? '✓ 내 캐릭터' : taken ? esc(owner.name) + ' 선택' : '이 캐릭터 고르기') + '</div></button>';
+      var owner = plByChar(c.id), mine = owner && owner.pid === v.me.pid, taken = owner && !mine, img = imgSrc(v.sid, 'char', c.id);
+      return '<section class="char-card ' + (mine ? 'mine' : '') + (taken ? ' taken' : '') + '"><div class="cc-row">' + photoBtn(img, 'portrait', c.name) +
+        '<div class="cc-txt"><h3 class="cc-name serif">' + esc(c.name) + '</h3><p class="cc-tag">' + esc(c.tag) + '</p></div></div><p class="cc-pub">' + fmt(c.pub) + '</p>' +
+        '<button class="btn wide ' + (mine ? 'done' : taken ? '' : 'primary') + '" data-act="pick" data-c="' + c.id + '"' + (taken ? ' disabled' : '') + '>' +
+        (mine ? ic('check', 22) + '내 캐릭터' : taken ? esc(owner.name) + '님이 골랐어요' : '이 캐릭터 고르기') + '</button></section>';
     }).join('');
-    return '<section class="head-block"><h2 class="serif">누구를 연기할까요?</h2>' +
-      '<p class="muted">공개 소개만 보고 골라요. 각자의 비밀은 다음 단계에서 혼자 확인해요.</p>' +
-      '<button class="btn ghost sm" data-act="randpick">무작위로 고르기</button></section>' + cards;
+    return nowBox('누구를 연기할까요?', '공개 소개만 보고 골라요. 비밀은 다음 단계에서 혼자 확인해요.') +
+      '<button class="btn wide rand" data-act="randpick">' + ic('dice', 22) + '무작위로 고르기</button>' + cards;
   }
 
+  // 내 캐릭터: 위쪽 줄에서 원하는 부분으로 바로 뛰어갈 수 있다
   function characterSheet(cid) {
-    var c = chOf(cid), sc = curSc();
+    var c = chOf(cid), sc = curSc(), v = S.view;
     if (!c) return '';
-    var culprit = sc.culprit === c.id;
+    var culprit = sc.culprit === c.id, blocks = [];
+    function add(id, chip, title, body, cls) { if (body) blocks.push([id, chip, '<section class="blk ' + (cls || '') + '" id="s-' + id + '"><h3>' + title + '</h3>' + body + '</section>']); }
     var rel = (c.rel || []).map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + fmt(r[1]) + '</dd>'; }).join('');
-    var tl = (c.time || []).map(function (t) { return '<tr><th>' + esc(t[0]) + '</th><td>' + fmt(t[1]) + '</td></tr>'; }).join('');
-    var ms = (c.missions || []).map(function (m) { return '<li><span class="pts">' + m.points + '점</span><span>' + fmt(m.text) + '</span></li>'; }).join('');
-    var items = (c.start || []).map(function (k) {
-      return '<button class="clue-row" data-act="clue" data-c="' + k + '">' + clueThumb(k) + '<span class="serif">' + esc(sc.clues[k].title) + '</span><span class="muted small">소지품</span></button>';
-    }).join('');
-    return '<section class="sheet">' +
-      imgTag(imgSrc(viewSid(), 'char', c.id), 'sheet-portrait', c.name) +
-      '<div class="sheet-head"><div><div class="eyebrow">나의 캐릭터</div><h2 class="serif">' + esc(c.name) + '</h2><div class="muted">' + esc(c.tag) + '</div></div>' +
-      '<div class="seal ' + (culprit ? 'red' : '') + '">' + (culprit ? '범인' : '무고') + '</div></div>' +
+    var tl = (c.time || []).map(function (t) { return '<li><b>' + esc(t[0]) + '</b><span>' + fmt(t[1]) + '</span></li>'; }).join('');
+    var ms = (c.missions || []).map(function (m) { return '<li><b class="pts">' + m.points + '점</b><span>' + fmt(m.text) + '</span></li>'; }).join('');
+    add('story', '이야기', '나의 이야기', '<div class="prose">' + paras(c.story) + '</div>');
+    add('time', '행적', '그날 밤 나의 행적', tl && '<ol class="tl">' + tl + '</ol>');
+    add('know', '보고 들은 것', '내가 보고 들은 것', c.know && c.know.length ? ul(c.know) : '');
+    add('secret', '비밀', '숨기고 싶은 것', c.secret && c.secret.length ? paras(c.secret) : '', 'secret');
+    add('rel', '관계', '다른 사람들과의 관계', rel && '<dl class="rel">' + rel + '</dl>');
+    add('items', '소지품', '처음부터 가진 단서', (c.start || []).length ? '<div class="clues">' + c.start.map(function (k) { return clueRow(k, 'start'); }).join('') + '</div>' : '');
+    add('mission', '미션', '나의 미션', '<ul class="missions">' + ms + '</ul>');
+    add('tips', '요령', '플레이 요령', c.tips && c.tips.length ? ul(c.tips) : '');
+    var img = imgSrc(viewSid(), 'char', c.id);
+    return '<section class="me-top">' + photoBtn(img, 'portrait lg', c.name) + '<div class="me-t"><h2 class="serif">' + esc(c.name) + '</h2><p>' + esc(c.tag) + '</p><div class="seal ' + (culprit ? 'red' : '') + '">' + (culprit ? '범인' : '무고') + '</div></div></section>' +
       (culprit ? '<div class="alert red"><b>당신이 범인입니다.</b> 정체를 들키지 않는 것이 목표예요. 범인은 거짓말을 해도 돼요.</div>'
-        : '<div class="alert">당신은 범인이 아니에요. 거짓말은 할 수 없지만, 숨기거나 대답을 피할 수는 있어요.</div>') +
-      '<h3>공개 소개 <span class="muted small">모두가 아는 내용</span></h3><p>' + fmt(c.pub) + '</p>' +
-      '<h3>나의 이야기</h3>' + paras(c.story) +
-      (rel ? '<h3>다른 사람들과의 관계</h3><dl class="rel">' + rel + '</dl>' : '') +
-      (tl ? '<h3>그날 밤 나의 행적</h3><table class="tl">' + tl + '</table>' : '') +
-      (c.know && c.know.length ? '<h3>내가 보고 들은 것</h3>' + ul(c.know) : '') +
-      (c.secret && c.secret.length ? '<h3 class="red">숨기고 싶은 것</h3>' + paras(c.secret) : '') +
-      (items ? '<h3>시작 소지품</h3>' + items : '') +
-      '<h3>미션</h3><ul class="missions">' + ms + '</ul>' +
-      (c.tips && c.tips.length ? '<h3>플레이 요령</h3>' + ul(c.tips) : '') +
-      '</section>';
+        : '<div class="alert"><b>당신은 범인이 아니에요.</b> 거짓말은 할 수 없지만, 숨기거나 대답을 피할 수는 있어요.</div>') +
+      '<nav class="jump" aria-label="바로 가기">' + blocks.map(function (b) { return '<button data-act="jump" data-to="s-' + b[0] + '">' + b[1] + '</button>'; }).join('') + '</nav>' +
+      blocks.map(function (b) { return b[2]; }).join('') +
+      '<section class="blk"><h3>공개 소개</h3><p class="muted">모두가 아는 내용이에요.</p><p>' + fmt(c.pub) + '</p></section>';
   }
 
   function ruleBox() {
-    return '<div class="rulebox">범인만 거짓말을 할 수 있어요. 나머지는 거짓말은 안 되지만, 숨기거나 대답을 피할 수는 있어요.</div>';
+    return '<div class="rulebox"><b>범인만 거짓말을 할 수 있어요.</b> 나머지는 거짓말은 안 되지만, 숨기거나 대답을 피할 수는 있어요.</div>';
   }
 
   function mainIntro(v) {
     var list = v.players.map(function (p, i) {
-      var c = chOf(p.cid);
-      return '<div class="order"><span class="num">' + (i + 1) + '</span>' + imgTag(imgSrc(v.sid, 'char', c.id), 'avatar', c.name) + '<div><div class="serif strong">' + esc(c.name) +
-        ' <span class="muted small">' + esc(p.name) + '</span></div><div class="muted small">' + esc(c.tag) + '</div><p class="small">' + fmt(c.pub) + '</p></div></div>';
+      var c = chOf(p.cid), me = p.pid === v.me.pid;
+      return '<li class="order ' + (me ? 'me' : '') + '"><b class="num">' + (i + 1) + '</b>' + face(c.id, c.name, 'lg') + '<div><h3 class="serif">' + esc(c.name) + '</h3><p class="cc-tag">' + esc(c.tag) + (me ? ', <b>나</b>' : ', ' + esc(p.name)) + '</p><p>' + fmt(c.pub) + '</p></div></li>';
     }).join('');
-    return '<section class="card"><h2>자기소개</h2><p>아래 순서대로 한 명씩, 1분 안팎으로 자기 캐릭터를 소개하세요. 공개 소개를 바탕으로 원하는 만큼만 말하면 돼요.</p>' +
-      ruleBox() + '</section>' + list;
+    return nowBox('돌아가며 자기소개를 해요', '아래 순서대로 한 명씩, 1분 안팎으로 내 인물을 소개하세요. 공개 소개를 바탕으로 원하는 만큼만 말하면 돼요.') +
+      '<ol class="orders">' + list + '</ol>' + ruleBox();
   }
 
   function invRound(v) { return v.phase === 'inv1' ? '1차' : '2차'; }
@@ -1547,198 +1880,186 @@
         var me = c.by === v.me.pid;
         return '<div class="pcard up' + (me ? ' mine' : '') + (me && S.flipSlot === i && Date.now() < S.flipUntil ? ' flip' : '') + '"><b>' + c.v + '</b><small>' + esc(me ? '나' : whoShort(c.by)) + '</small></div>';
       }
-      return mineDone ? '<div class="pcard back dim" aria-hidden="true"><span class="pc-q">?</span></div>'
-        : '<button class="pcard back" data-act="draw" data-i="' + i + '" aria-label="카드 ' + (i + 1) + ' 뽑기"><span class="pc-q">?</span></button>';
+      return mineDone ? '<div class="pcard back dim" aria-hidden="true">' + moonSvg(0.5) + '</div>'
+        : '<button class="pcard back" data-act="draw" data-i="' + i + '" aria-label="카드 ' + (i + 1) + ' 뽑기">' + moonSvg(0.5) + '</button>';
     }).join('');
     var waiting = v.players.filter(function (p) { return !d.cards.some(function (c) { return c.by === p.pid; }); });
-    return '<section class="card draw-card"><div class="eyebrow">' + invRound(v) + ' 조사 순서 정하기</div>' +
-      '<h3>' + (mineDone ? '다른 사람이 뽑기를 기다려요' : '카드를 한 장 뽑으세요') + '</h3>' +
-      '<p class="muted small">숫자가 작은 사람부터 한 명씩 장소를 골라 조사해요.</p>' +
-      '<div class="deck">' + cards + '</div>' +
-      (waiting.length ? '<div class="muted small">아직 안 뽑은 사람: ' + waiting.map(function (p) { return esc(whoShort(p.pid)); }).join(', ') + '</div>' : '') +
-      '</section>';
+    var names = waiting.map(function (p) { return esc(whoShort(p.pid)); }).join(', ');
+    return nowBox(mineDone ? (d.cards[d.mine] ? d.cards[d.mine].v + '번째로 조사해요' : '순서를 뽑았어요') : '카드를 한 장 뽑으세요',
+      mineDone ? names + '님이 뽑기를 기다리고 있어요.' : '숫자가 작은 사람부터 한 명씩 장소를 골라 조사해요.', mineDone ? '' : 'my') +
+      '<div class="deck n' + d.cards.length + '">' + cards + '</div>';
   }
 
   function turnPanel(v) {
-    var t = v.turn, mine = myTurn(v);
+    var t = v.turn, mine = myTurn(v), btns = '', now;
     var items = t.order.map(function (pid, i) {
-      var stop = t.stop.indexOf(pid) >= 0, left = t.left[pid] || 0;
+      var stop = t.stop.indexOf(pid) >= 0, left = t.left[pid] || 0, p = plOf(pid), c = p && chOf(p.cid);
       var cls = (pid === t.cur ? 'cur' : '') + ((stop || !left) && pid !== t.cur ? ' off' : '') + (pid === v.me.pid ? ' me' : '');
-      return '<li class="' + cls + '"><span class="tn">' + (i + 1) + '</span><span class="tname">' + esc(pid === v.me.pid ? '나' : whoShort(pid)) + '</span>' +
-        '<span class="tl">' + (stop ? '마침' : left ? left + '회' : '끝') + '</span></li>';
+      return '<li class="' + cls + '">' + face(c && c.id, whoShort(pid)) + '<b>' + esc(pid === v.me.pid ? '나' : whoShort(pid)) + '</b><small>' + (stop ? '마침' : left ? left + '번 남음' : '끝') + '</small></li>';
     }).join('');
-    var now = '', btns = '';
-    if (t.done) {
-      now = '<p class="turn-now">모든 조사 차례가 끝났어요. 단서를 살펴본 뒤 준비를 눌러 주세요.</p>';
-    } else if (mine) {
-      now = '<p class="turn-now mine">내 차례예요. 조사할 장소를 하나 고르세요.</p>';
-      btns = '<button class="btn sm ghost" data-act="stopinv">조사 마치기</button>';
+    if (t.done) now = nowBox('조사가 모두 끝났어요', '얻은 단서를 살펴본 뒤 아래 단추를 눌러 주세요.');
+    else if (mine) {
+      now = nowBox('내 차례예요', '조사할 장소를 하나 골라 주세요. 기회가 <b>' + v.me.picks + '번</b> 남았어요.', 'my');
+      btns = '<button class="link" data-act="stopinv">그만 조사하기</button>';
     } else {
-      now = '<p class="turn-now">지금 차례: <b>' + esc(whoShort(t.cur)) + '</b></p>';
-      if (!iStopped(v) && v.me.picks > 0) btns += '<button class="btn sm ghost" data-act="stopinv">조사 마치기</button>';
+      var n = turnsAhead(v), has = v.me.picks > 0 && !iStopped(v);
+      now = nowBox(esc(ig(whoShort(t.cur))) + ' 조사하고 있어요', has ? (n <= 1 ? '<b>다음이 내 차례예요.</b>' : '내 앞에 <b>' + n + '명</b> 있어요.') + ' 내 기회는 ' + v.me.picks + '번 남았어요.' : '내 조사는 끝났어요. 얻은 단서를 살펴보세요.');
       if (turnIdle(v)) btns += '<button class="btn sm" data-act="tskip">' + esc(whoShort(t.cur)) + ' 차례 넘기기</button>';
+      if (has) btns += '<button class="link" data-act="stopinv">그만 조사하기</button>';
     }
-    return '<section class="card turn-card' + (mine ? ' my' : '') + '"><div class="eyebrow">' + invRound(v) + ' 조사 순서</div>' +
-      '<ol class="torder">' + items + '</ol>' + now + (btns ? '<div class="turn-btns">' + btns + '</div>' : '') + '</section>';
+    return now + '<ol class="torder n' + t.order.length + '" aria-label="조사 순서">' + items + '</ol>' + (btns ? '<div class="turn-btns">' + btns + '</div>' : '');
   }
 
   function mainInv(v) {
-    var sc = curSc(), me = v.me, dots = '', mine = myTurn(v);
-    for (var i = 0; i < Math.min(me.picks, 8); i++) dots += '<i></i>';
-    var html = '<section class="inv-head"><div><div class="eyebrow">' + invRound(v) + ' 조사</div>' +
-      '<div class="picks">남은 조사 기회 <b>' + me.picks + '</b>회 <span class="pdots">' + dots + '</span></div></div></section>';
-    if (v.turn) html += turnPanel(v);
-    else if (v.draw) html += drawPanel(v);
-    if (v.phase === 'inv2') html += '<p class="hint">새로운 단서가 나타난 장소가 있어요.</p>';
-    html += sc.locs.map(function (l) {
+    var sc = curSc(), me = v.me, mine = myTurn(v), open = [], shut = [];
+    var html = v.turn ? turnPanel(v) : v.draw ? drawPanel(v) : '';
+    sc.locs.forEach(function (l) {
       var st = null;
       for (var j = 0; j < v.locs.length; j++) if (v.locs[j].id === l.id) st = v.locs[j];
-      var own = l.owner && l.owner === me.cid;
-      var can = !own && st.left > 0 && me.picks > 0 && mine;
-      var later = v.phase === 'inv1' && l.clues.some(function (k) { return (sc.clues[k].round || 1) > 1; });
-      var meta = own ? '내 방·소지품이라 직접 조사할 수 없어요' : st.left > 0 ? '남은 단서 ' + st.left + '개'
-        : (st.n === 0 && later) ? '2차 조사 때 살펴볼 수 있어요' : '더 찾을 것이 없어요';
-      var limg = imgSrc(v.sid, 'loc', l.id);
-      return '<div class="loc' + (own ? ' own' : '') + (st.left === 0 ? ' empty' : '') + (limg ? ' has-img' : '') + '">' + imgTag(limg, 'loc-img', l.name) + '<div class="loc-b">' +
-        '<div class="loc-name serif">' + esc(l.name) + '</div><div class="loc-desc">' + fmt(l.desc) + '</div><div class="loc-meta">' + esc(meta) + '</div></div>' +
-        '<button class="btn sm ' + (can ? 'primary' : '') + '" data-act="inv" data-l="' + l.id + '"' + (can ? '' : ' disabled') + '>조사</button></div>';
-    }).join('');
-    if (v.mine.length) {
-      html += '<h3 class="sec">내가 가진 단서</h3>' + v.mine.map(function (x) { return clueRow(x.c, x.pub ? '공개함' : '비공개'); }).join('');
-    }
+      if (!st) return;   // 방장 판에 없는 장소
+      var own = l.owner && l.owner === me.cid, can = !own && st.left > 0 && me.picks > 0 && mine;
+      var later = v.phase === 'inv1' && l.clues.some(function (k) { return (clueOf(k).round || 1) > 1; });
+      var meta = own ? '내 방이라 내가 조사할 수 없어요' : st.left > 0 ? (st.few || l.owner ? '단서가 있어요' : '단서 ' + st.left + '개')
+        : (st.n === 0 && later) ? '2차 조사 때 열려요' : '더 찾을 것이 없어요';
+      (own || !st.left ? shut : open).push('<section class="loc' + (own || !st.left ? ' off' : '') + '"><div class="loc-b"><h4 class="serif">' + esc(l.name) + '</h4><p>' + fmt(l.desc) + '</p><span class="loc-m">' + esc(meta) + '</span></div>' +
+        photoBtn(imgSrc(v.sid, 'loc', l.id), 'loc-img', l.name) + (can ? '<button class="btn primary wide" data-act="inv" data-l="' + l.id + '">여기 조사하기</button>' : '') + '</section>');
+    });
+    var got = v.mine.filter(function (x) { return (chOf(me.cid) || {}).start ? chOf(me.cid).start.indexOf(x.c) < 0 : true; });
+    if (got.length && !mine) html += '<h3 class="sec">내가 얻은 단서</h3><div class="clues">' + got.slice().reverse().map(function (x) { return clueRow(x.c, 'got'); }).join('') + '</div>';
+    if (open.length) html += '<h3 class="sec">' + (v.phase === 'inv2' ? '조사할 수 있는 장소 (새 단서가 나타났어요)' : '조사할 수 있는 장소') + '</h3>' + open.join('');
+    if (shut.length) html += '<h3 class="sec">지금은 조사할 수 없는 곳</h3>' + shut.join('');
     return html;
   }
 
-  function clueRow(cid, meta) {
-    var c = curSc().clues[cid];
-    return '<button class="clue-row" data-act="clue" data-c="' + cid + '">' + clueThumb(cid) + '<span class="serif">' + esc(c.title) + '</span>' +
-      '<span class="muted small">' + esc(meta || clueSource(cid)) + '</span></button>';
+  // 단서 한 장: 제목, 내용 두 줄, 상태와 찾은 곳, 오른쪽에 사진
+  function clueRow(cid, list) {
+    var c = clueOf(cid), st = clueState(cid), img = imgSrc(viewSid(), 'clue', cid), f = clueFocus(cid), fresh = S.view && readClues().indexOf(cid) < 0;
+    return '<button class="clue' + (fresh ? ' new' : '') + '" data-act="clue" data-c="' + cid + '" data-l="' + (list || '') + '"><span class="clue-b"><b class="clue-t serif">' + (fresh ? '<em>새 단서</em>' : '') + esc(c.title) + '</b>' +
+      '<span class="clue-x">' + esc(arr(c.text).join(' ').replace(/\*\*/g, '')) + '</span><span class="clue-m">' + (st[1] ? '<em class="st ' + st[0] + '">' + esc(st[1]) + '</em>' : '') + '<span>' + esc(clueSource(cid)) + '</span></span></span>' +
+      (img ? '<span class="clue-p" style="background-image:url(' + esc(img) + ')' + (f ? ';background-size:' + f[0] + '%;background-position:' + f[1] + '% ' + f[2] + '%' : '') + '"></span>' : '') + '</button>';
   }
 
   function questionsPreview() {
-    var qs = curSc().questions || [];
-    return '<ol class="qprev"><li>범인은 누구인가?</li>' + qs.map(function (q) { return '<li>' + fmt(q.text) + '</li>'; }).join('') + '</ol>';
+    var sc = curSc(), qs = sc.questions || [];
+    // A question that names one of the characters ("why did A go there?") tells everybody that A is not the culprit,
+    // so its text waits until the vote.
+    var names = [];
+    sc.chars.forEach(function (c) { var n = String(c.name).replace(/\s/g, ''); names.push(c.name, n); if (/^[가-힣]{3}$/.test(n)) names.push(n.slice(1)); });
+    var hid = function (t) { return names.some(function (n) { return n.length > 1 && t.indexOf(n) >= 0; }); };
+    return '<ol class="qprev"><li>범인은 누구인가?</li>' + qs.map(function (q) {
+      return hid(q.text) ? '<li class="muted">이 질문은 투표할 때 보여 드려요.</li>' : '<li>' + fmt(q.text) + '</li>';
+    }).join('') + '</ol>';
   }
 
   function mainDisc(v) {
-    var final = v.phase === 'disc2';
-    return '<section class="card"><h2>' + (final ? '최종 토론' : '1차 토론') + '</h2>' +
-      '<p>자유롭게 이야기하세요. 단서는 모두에게 공개하거나, 한 사람에게만 보여주거나, 건네줄 수 있어요.</p>' + ruleBox() +
-      '<div class="stats"><button class="stat" data-act="tab" data-tab="clues" data-ct="pub"><b>' + v.pub.length + '</b><span>공개 단서</span></button>' +
-      '<button class="stat" data-act="tab" data-tab="clues" data-ct="mine"><b>' + v.mine.length + '</b><span>내 단서</span></button>' +
-      '<button class="stat" data-act="tab" data-tab="log"><b>' + v.log.filter(function (e) { return e.k === 'inv'; }).length + '</b><span>조사 기록</span></button></div></section>' +
-      (final ? '<section class="card"><h3>곧 투표할 질문</h3>' + questionsPreview() + '<p class="muted small">범인 지목 말고도 추가 질문을 맞히면 점수를 얻어요.</p></section>' : '');
+    var final = v.phase === 'disc2', pubs = clueIds(v, 'pub');
+    return nowBox(final ? '마지막으로 이야기해요' : '단서를 맞춰 보세요', final ? '범인이 누구인지 의견을 모아 보세요. 이 토론이 끝나면 바로 투표해요.' : '한 명씩 그날 밤 어디서 무엇을 했는지 말하고, 앞뒤가 안 맞는 시각을 찾아보세요.') + ruleBox() +
+      '<div class="row2"><button class="btn" data-act="tab" data-tab="clues" data-ct="mine">' + ic('clues', 22) + '내 단서 ' + v.mine.length + '</button><button class="btn" data-act="tab" data-tab="people">' + ic('people', 22) + '인물과 메모</button></div>' +
+      (final ? '<section class="card"><h3>곧 투표할 질문</h3>' + questionsPreview() + '<p class="muted">추가 질문을 맞혀도 점수를 얻어요.</p></section>' : '') +
+      '<h3 class="sec">모두에게 공개된 단서 ' + pubs.length + '</h3>' + (pubs.length ? '<div class="clues">' + pubs.map(function (c) { return clueRow(c, 'pub'); }).join('') + '</div>' : '<p class="empty-msg">아직 공개된 단서가 없어요.<br>내 단서를 열어 <b>모두에게 공개</b>해 보세요.</p>');
   }
 
   function mainEvent() {
     var ev = curSc().event;
-    return '<section class="title-card small"><div class="eyebrow">새로운 사실</div><h2 class="serif">' + esc(ev.title) + '</h2></section>' +
-      '<article class="prose">' + paras(ev.text) + '</article>' + (ev.facts ? factCards(ev.facts) : '');
+    return '<section class="title-card"><h1 class="serif">' + esc(ev.title) + '</h1><p>새로 밝혀진 사실이에요</p></section>' +
+      '<article class="prose">' + paras(ev.text) + '</article>' + (ev.facts ? '<h3 class="sec">모두가 알게 된 사실</h3>' + factCards(ev.facts) : '');
   }
 
+  // 범인을 정하고 추가 질문을 본 뒤에 새로고침해도 지목은 그대로다.
+  function lockedDraft(v) {
+    var l = v.phase === 'vote' && lsGet('tn.vlock');
+    return l && l.k === v.gid + '|' + v.me.pid ? { c: l.c, a: {}, lock: true } : null;
+  }
+
+  // 투표: 범인을 먼저 정한 뒤에 추가 질문이 나온다. 질문이 범인을 알려 줄 수 있기 때문이다.
   function mainVote(v) {
     var sc = curSc(), run = v.phase === 'runoff', mine = v.vote.mine, me = v.me;
-    var done = '<div class="vote-status">투표 완료 ' + v.vote.done.length + ' / ' + v.players.length + '</div>';
     if (mine && !S.voteEdit) {
       var cid = run ? mine : mine.c;
-      var ans = !run ? (sc.questions || []).map(function (q) {
-        return '<li>' + fmt(q.text) + '<br><b>' + esc(q.options[mine.a[q.id]]) + '</b></li>';
-      }).join('') : '';
-      return '<section class="card center-text"><div class="eyebrow">' + (run ? '결선 투표' : '최종 투표') + '</div><h2>투표했어요</h2>' +
-        '<p>범인 지목: <b class="serif">' + esc(chOf(cid).name) + '</b></p>' + (ans ? '<ol class="qprev">' + ans + '</ol>' : '') +
-        done + '<p class="muted small">모두 투표하면 결과가 공개돼요. 그 전까지는 바꿀 수 있어요.</p>' +
-        '<button class="btn ghost" data-act="vote-edit">다시 고르기</button></section>';
+      var ans = !run ? (sc.questions || []).map(function (q) { return '<li>' + fmt(q.text) + '<b>' + esc(q.options[mine.a[q.id]]) + '</b></li>'; }).join('') : '';
+      return nowBox('투표했어요', '모두 투표하면 결과가 공개돼요. 그 전까지는 ' + (run ? '바꿀 수 있어요.' : '추가 질문의 답을 바꿀 수 있어요.')) +
+        '<section class="card picked">' + face(cid, chOf(cid).name, 'xl') + '<div><small>내가 지목한 사람</small><h3 class="serif">' + esc(chOf(cid).name) + '</h3></div></section>' +
+        (ans ? '<section class="card"><h3>내가 고른 답</h3><ol class="qprev ans">' + ans + '</ol></section>' : '') +
+        '<button class="btn wide" data-act="vote-edit">' + (run ? '다시 고르기' : '질문 답 바꾸기') + '</button>';
     }
-    var d = S.voteDraft || (S.voteDraft = { c: null, a: {} });
+    var d = S.voteDraft || (S.voteDraft = lockedDraft(v) || { c: null, a: {} });
+    if (!run && !d.c && mine) d.c = mine.c;
+    if (!run && mine) d.lock = true;
     var cands = run ? v.vote.cand : sc.chars.map(function (c) { return c.id; });
     var opts = cands.filter(function (c) { return c !== me.cid; }).map(function (c) {
       var ch = chOf(c), p = plByChar(c);
-      return '<button class="vopt ' + (d.c === c ? 'on' : '') + '" data-act="vote-c" data-c="' + c + '"><span class="serif">' + esc(ch.name) + '</span>' +
-        '<span class="muted small">' + esc(p ? p.name : '') + '</span></button>';
+      return '<button class="vopt ' + (d.c === c ? 'on' : '') + '" data-act="vote-c" data-c="' + c + '" aria-pressed="' + (d.c === c) + '">' + face(c, ch.name, 'v') + '<b class="serif">' + esc(ch.name) + '</b><small>' + esc(p ? p.name : '') + '</small><i class="vk">' + ic('check', 24) + '</i></button>';
     }).join('');
-    var html = '';
     if (run) {
       var fc = v.vote.first || {};
-      html += '<section class="card"><div class="eyebrow">동률!</div><h2>결선 투표</h2><p>최다 득표가 같아요. 2분 정도 더 이야기한 뒤, 아래 후보 중에서 다시 투표하세요. 결선도 동률이면 아무도 지목되지 않아요.</p>' +
-        '<div class="tally">' + Object.keys(fc).map(function (c) { return '<div>' + esc(chOf(c).name) + ' <b>' + fc[c] + '표</b></div>'; }).join('') + '</div></section>';
+      return nowBox('표가 같아요. 한 번 더 투표해요', '2분쯤 더 이야기한 뒤 아래 후보 중에서 골라 주세요. 이번에도 같으면 아무도 지목되지 않아요.') +
+        '<p class="tally">' + Object.keys(fc).map(function (c) { return esc(chOf(c).name) + ' <b>' + fc[c] + '표</b>'; }).join(', ') + '</p><div class="vgrid">' + opts + '</div>';
     }
-    html += '<section class="card"><h3>범인은 누구인가?</h3><p class="muted small">자기 자신은 고를 수 없어요.</p><div class="vgrid">' + opts + '</div></section>';
-    if (!run) {
-      html += (sc.questions || []).map(function (q) {
+    if (!d.lock) return nowBox('범인은 누구일까요?', '정하고 나면 추가 질문이 나와요. 그 뒤에는 바꿀 수 없으니 신중하게 골라 주세요.') + '<div class="vgrid">' + opts + '</div>';
+    return '<section class="card picked">' + face(d.c, chOf(d.c).name, 'xl') + '<div><small>내가 지목한 사람</small><h3 class="serif">' + esc(chOf(d.c).name) + '</h3></div></section>' +
+      nowBox('추가 질문에 답해 주세요', '맞히면 점수를 더 얻어요.') +
+      (sc.questions || []).map(function (q) {
         return '<section class="card"><h3>' + fmt(q.text) + '</h3><div class="qopts">' + q.options.map(function (o, i) {
-          return '<button class="qopt ' + (d.a[q.id] === i ? 'on' : '') + '" data-act="vote-a" data-q="' + q.id + '" data-i="' + i + '">' + esc(o) + '</button>';
+          return '<button class="qopt ' + (d.a[q.id] === i ? 'on' : '') + '" data-act="vote-a" data-q="' + q.id + '" data-i="' + i + '" aria-pressed="' + (d.a[q.id] === i) + '"><i>' + ic('check', 20) + '</i><span>' + esc(o) + '</span></button>';
         }).join('') + '</div></section>';
       }).join('');
-    }
-    var ready = d.c && (run || (sc.questions || []).every(function (q) { return d.a[q.id] != null; }));
-    html += '<button class="btn primary big wide" data-act="vote-submit"' + (ready ? '' : ' disabled') + '>' + (mine ? '다시 투표하기' : '투표하기') + '</button>' + done;
-    return html;
   }
 
   function tallyHtml(counts, r) {
     var sc = curSc(), max = 0, k;
     for (k in counts) if (counts[k] > max) max = counts[k];
-    return sc.chars.map(function (c) {
+    return sc.chars.slice().sort(function (a, b) { return (counts[b.id] || 0) - (counts[a.id] || 0); }).map(function (c) {
       var n = counts[c.id] || 0;
-      return '<div class="bar-row' + (r.accused === c.id ? ' hit' : '') + '"><span class="serif">' + esc(c.name) + '</span>' +
-        '<span class="bar-track"><span class="bar-fill" style="width:' + (max ? Math.round(n / max * 100) : 0) + '%"></span></span><b>' + n + '</b></div>';
+      return '<div class="bar-row' + (r.accused === c.id ? ' hit' : '') + '">' + face(c.id, c.name) + '<span class="serif">' + esc(c.name) + '</span>' +
+        '<span class="bar-track"><span class="bar-fill" style="width:' + (max ? Math.round(n / max * 100) : 0) + '%"></span></span><b>' + n + '표</b></div>';
     }).join('');
   }
 
   function mainResult(v) {
-    var r = v.result, sc = curSc();
-    var counts = r.runCounts || r.counts;
-    var votes = r.rvotes || r.votes;
-    var lines = Object.keys(votes).map(function (pid) { return '<li>' + esc(whoShort(pid)) + ' → <b>' + esc(chOf(votes[pid]).name) + '</b></li>'; }).join('');
+    var r = v.result, counts = r.runCounts || r.counts, votes = r.rvotes || r.votes;
+    var lines = Object.keys(votes).map(function (pid) { return '<li><b>' + esc(whoShort(pid)) + '</b>의 지목은 <b>' + esc(chOf(votes[pid]).name) + '</b></li>'; }).join('');
     var accused = r.accused ? chOf(r.accused) : null, ap = r.accused ? plByChar(r.accused) : null;
     var culprit = chOf(r.culprit), cp = plByChar(r.culprit);
-    var verdict = r.caught ? '<div class="verdict good">범인이 맞습니다!</div>'
-      : accused ? '<div class="verdict bad">범인이 아닙니다…</div>' : '<div class="verdict bad">아무도 지목되지 않았습니다…</div>';
-    return '<section class="card reveal r1"><div class="eyebrow">' + (r.runCounts ? '결선 투표 결과' : '투표 결과') + '</div>' + tallyHtml(counts, r) +
-      '<ul class="votes">' + lines + '</ul></section>' +
-      '<section class="card reveal r2 center-text"><div class="eyebrow">지목된 사람</div>' +
-      (accused ? '<h1 class="serif">' + esc(accused.name) + '</h1><div class="muted">' + esc(ap ? ap.name : '') + '</div>' : '<h2>동률 — 지목 실패</h2>') + '</section>' +
+    var verdict = r.caught ? '<h2 class="verdict good serif">범인이 맞습니다!</h2>'
+      : accused ? '<h2 class="verdict bad serif">범인이 아닙니다</h2>' : '<h2 class="verdict bad serif">아무도 지목되지 않았습니다</h2>';
+    return '<section class="card reveal r1"><h3>' + (r.runCounts ? '결선 투표 결과' : '투표 결과') + '</h3>' + tallyHtml(counts, r) + '<ul class="votes">' + lines + '</ul></section>' +
+      '<section class="card reveal r2 center-text"><p class="muted">가장 많이 지목된 사람</p>' +
+      (accused ? face(accused.id, accused.name, 'xxl') + '<h1 class="serif">' + esc(accused.name) + '</h1><p class="muted">' + esc(ap ? ap.name + '님' : '') + '</p>' : '<h2>표가 같아서 지목하지 못했어요</h2>') + '</section>' +
       '<section class="card reveal r3 center-text">' + verdict +
-      (!r.caught ? '<p>진범은 <b class="serif">' + esc(culprit.name) + '</b>(' + esc(cp ? cp.name : '') + ')였습니다.</p>' : '<p>' + esc(culprit.name) + '의 범행이 밝혀졌습니다.</p>') +
-      '<p class="muted small">모두 준비를 누르면 사건의 진상과 점수가 공개돼요.</p></section>';
+      (!r.caught ? face(culprit.id, culprit.name, 'xxl') + '<p>진범은 <b class="serif">' + esc(culprit.name) + '</b>, ' + esc(cp ? cp.name + '님' : '') + '이었어요.</p>' : '<p>' + esc(culprit.name) + '의 범행이 밝혀졌어요.</p>') + '</section>';
   }
 
   function mainEnd(v) {
     var sc = curSc(), r = v.result, t = S.endTab;
-    var tabs = [['truth', '진상'], ['score', '점수'], ['epi', '에필로그'], ['ans', '정답']].map(function (x) {
-      return '<button class="seg ' + (t === x[0] ? 'on' : '') + '" data-act="etab" data-t="' + x[0] + '">' + x[1] + '</button>';
+    var tabs = [['truth', '진상'], ['score', '점수'], ['epi', '뒷이야기'], ['ans', '정답']].map(function (x) {
+      return '<button class="seg one ' + (t === x[0] ? 'on' : '') + '" data-act="etab" data-t="' + x[0] + '" aria-pressed="' + (t === x[0]) + '">' + x[1] + '</button>';
     }).join('');
     var body = '';
     if (t === 'truth') {
-      var tr = sc.truth;
-      body = '<section class="title-card small"><div class="eyebrow">사건의 진상</div><h2 class="serif">' + esc(tr.title || sc.title) + '</h2></section>' +
+      var tr = sc.truth, cul = chOf(sc.culprit);
+      body = '<section class="title-card"><h1 class="serif">' + esc(tr.title || sc.title) + '</h1></section>' +
+        '<section class="card picked">' + face(cul.id, cul.name, 'xl') + '<div><small>범인</small><h3 class="serif">' + esc(cul.name) + '</h3></div></section>' +
         '<article class="prose">' + paras(tr.story) + '</article>' +
-        (tr.timeline ? '<h3 class="sec">실제로 일어난 일</h3><table class="tl">' + tr.timeline.map(function (x) { return '<tr><th>' + esc(x[0]) + '</th><td>' + fmt(x[1]) + '</td></tr>'; }).join('') + '</table>' : '') +
+        (tr.timeline ? '<h3 class="sec">실제로 일어난 일</h3><ol class="tl">' + tr.timeline.map(function (x) { return '<li><b>' + esc(x[0]) + '</b><span>' + fmt(x[1]) + '</span></li>'; }).join('') + '</ol>' : '') +
         (tr.keys ? '<h3 class="sec">결정적 단서</h3>' + ul(tr.keys) : '') +
         (tr.herrings ? '<h3 class="sec">수상했지만 범인이 아니었던 이유</h3>' + ul(tr.herrings) : '');
     } else if (t === 'score') {
       var sorted = r.scores.slice().sort(function (a, b) { return b.total - a.total; });
-      body = sorted.map(function (s, i) {
-        var p = plOf(s.pid), c = chOf(p.cid);
-        var ms = s.ms.map(function (m) {
-          return '<li class="' + (m.ok ? 'ok' : 'no') + '"><span class="mk">' + (m.ok ? '✓' : '✗') + '</span><span>' + fmt(c.missions[m.i].text) + '</span><b>' + (m.ok ? '+' + m.pts : '0') + '</b></li>';
-        }).join('');
-        var qs = s.qs.map(function (q, qi) {
-          return '<li class="' + (q.ok ? 'ok' : 'no') + '"><span class="mk">' + (q.ok ? '✓' : '✗') + '</span><span>추가 질문 ' + (qi + 1) + '</span><b>' + (q.ok ? '+' + q.pts : '0') + '</b></li>';
-        }).join('');
-        return '<section class="card score"><div class="row-between"><div><span class="rank">' + (i + 1) + '</span><span class="serif strong">' + esc(c.name) + '</span> <span class="muted small">' + esc(p.name) + '</span>' +
-          (sc.culprit === c.id ? ' <span class="tag red">범인</span>' : '') + '</div><div class="total">' + s.total + '점</div></div><ul class="mres">' + ms + qs + '</ul></section>';
+      body = sorted.map(function (s) {
+        var p = plOf(s.pid), c = chOf(p.cid), rank = 1 + sorted.filter(function (o) { return o.total > s.total; }).length;
+        var line = function (ok, text, pts) { return '<li class="' + (ok ? 'ok' : 'no') + '"><span class="mk">' + ic(ok ? 'check' : 'x', 20) + '</span><span>' + text + '</span><b>' + (ok ? '+' + pts : '0') + '</b></li>'; };
+        return '<section class="card score"><div class="score-h">' + face(c.id, c.name, 'lg') + '<div><h3 class="serif">' + esc(c.name) + '</h3><p>' + esc(p.name) + (sc.culprit === c.id ? ' <span class="tag red">범인</span>' : '') + '</p></div><div class="total"><small>' + rank + '등</small><b>' + s.total + '점</b></div></div>' +
+          '<ul class="mres">' + s.ms.map(function (m) { return line(m.ok, fmt(c.missions[m.i].text), m.pts); }).join('') + s.qs.map(function (q, qi) { return line(q.ok, '추가 질문 ' + (qi + 1), q.pts); }).join('') + '</ul></section>';
       }).join('');
     } else if (t === 'epi') {
       body = sc.chars.map(function (c) {
-        var e = c.epi, text = typeof e === 'string' ? e : (r.caught ? e.caught : e.free);
-        var p = plByChar(c.id);
-        return '<section class="card"><div class="eyebrow">' + esc(p ? p.name : '') + '</div><h3 class="serif">' + esc(c.name) + '</h3>' + paras(text) + '</section>';
+        var e = c.epi, text = typeof e === 'string' ? e : (r.caught ? e.caught : e.free), p = plByChar(c.id);
+        return '<section class="card"><div class="score-h">' + face(c.id, c.name, 'lg') + '<div><h3 class="serif">' + esc(c.name) + '</h3><p>' + esc(p ? p.name : '') + '</p></div></div>' + paras(text) + '</section>';
       }).join('');
     } else {
-      body = '<section class="card"><h3>범인은 누구인가?</h3><p><b class="serif">' + esc(chOf(sc.culprit).name) + '</b></p></section>' +
+      body = '<section class="card"><h3>범인은 누구인가?</h3><p class="answer">' + esc(chOf(sc.culprit).name) + '</p></section>' +
         (sc.questions || []).map(function (q) {
-          return '<section class="card"><h3>' + fmt(q.text) + '</h3><p><b>' + esc(q.options[q.answer]) + '</b></p>' + (q.why ? '<p class="muted small">' + fmt(q.why) + '</p>' : '') + '</section>';
+          return '<section class="card"><h3>' + fmt(q.text) + '</h3><p class="answer">' + esc(q.options[q.answer]) + '</p>' + (q.why ? '<p>' + fmt(q.why) + '</p>' : '') + '</section>';
         }).join('');
     }
     return '<div class="segs">' + tabs + '</div>' + body;
@@ -1746,72 +2067,92 @@
 
   // ---------------------------------------------------------------- tabs
   function tabClues(v) {
-    var t = S.clueTab, facts = publicFacts();
-    var segs = [['mine', '내 단서', v.mine.length], ['seen', '본 단서', v.seen.length], ['pub', '공개', v.pub.length], ['facts', '기본 정보', facts.length]].map(function (x) {
-      return '<button class="seg ' + (t === x[0] ? 'on' : '') + '" data-act="ctab" data-t="' + x[0] + '">' + x[1] + ' <small>' + x[2] + '</small></button>';
+    var t = S.clueTab, facts = publicFacts(), all = clueIds(v, 'all'), mine = clueIds(v, 'mine'), pub = clueIds(v, 'pub'), seen = clueIds(v, 'seen');
+    var others = pub.filter(function (c) { return mine.indexOf(c) < 0; });
+    var segs = [['all', '전체', all.length], ['mine', '내 단서', mine.length], ['pub', '공개', pub.length], ['seen', '본 단서', seen.length], ['facts', '사건 정보', facts.length]].map(function (x) {
+      return '<button class="seg ' + (t === x[0] ? 'on' : '') + '" data-act="ctab" data-t="' + x[0] + '" aria-pressed="' + (t === x[0]) + '"><b>' + x[2] + '</b><span>' + x[1] + '</span></button>';
     }).join('');
-    var body = '';
-    if (t === 'mine') body = v.mine.length ? v.mine.map(function (x) { return clueRow(x.c, (x.pub ? '공개함 · ' : '비공개 · ') + clueSource(x.c)); }).join('') : '<p class="empty-msg">아직 가진 단서가 없어요.</p>';
-    else if (t === 'seen') body = v.seen.length ? v.seen.map(function (x) { return clueRow(x.c, whoShort(x.o) + ' 소유'); }).join('') : '<p class="empty-msg">다른 사람이 보여준 단서가 여기에 모여요.</p>';
-    else if (t === 'pub') body = v.pub.length ? v.pub.slice().reverse().map(function (x) { return clueRow(x.c, whoShort(x.by) + ' 공개 · ' + clueSource(x.c)); }).join('') : '<p class="empty-msg">아직 공개된 단서가 없어요.</p>';
-    else body = factCards(facts);
-    return '<div class="segs">' + segs + '</div>' + body;
+    var body, none = function (m) { return '<p class="empty-msg">' + m + '</p>'; };
+    var part = function (title, ids) { return ids.length ? '<h3 class="sec">' + title + '</h3>' + clueList(ids, 'all') : ''; };
+    if (t === 'mine') body = mine.length ? clueList(mine, 'mine') : none('아직 가진 단서가 없어요.<br>조사 차례에 장소를 고르면 단서를 얻어요.');
+    else if (t === 'pub') body = pub.length ? clueList(pub, 'pub') : none('아직 공개된 단서가 없어요.');
+    else if (t === 'seen') body = seen.length ? clueList(seen, 'seen') : none('다른 사람이 나에게 보여준 단서가 여기에 모여요.');
+    else if (t === 'facts') body = factCards(facts);
+    else body = all.length ? part('내 단서', mine) + part('다른 사람이 공개한 단서', others) + part('나에게 보여준 단서', seen) : none('아직 단서가 없어요.<br>조사 차례에 장소를 고르면 단서를 얻어요.');
+    return '<div class="segs s5">' + segs + '</div>' + body;
   }
 
   function tabPeople(v) {
-    var sc = curSc();
+    var sc = curSc(), went = {}, gave = {};
+    v.log.forEach(function (e) { if (e.k === 'inv') { var n = (locOf(e.l) || {}).name; went[e.p] = went[e.p] || []; if (n && went[e.p].indexOf(n) < 0) went[e.p].push(n); } });
+    v.pub.forEach(function (x) { gave[x.by] = (gave[x.by] || 0) + 1; });
     return sc.chars.map(function (c) {
-      var p = plByChar(c.id);
-      return '<section class="card person">' + imgTag(imgSrc(viewSid(), 'char', c.id), 'avatar lg', c.name) + '<div class="row-between"><h3 class="serif">' + esc(c.name) + '</h3><span class="muted small">' + esc(p ? p.name + (p.pid === v.me.pid ? ' (나)' : '') : '') + '</span></div>' +
-        '<div class="muted small">' + esc(c.tag) + '</div><p>' + fmt(c.pub) + '</p></section>';
-    }).join('');
+      var p = plByChar(c.id), me = p && p.pid === v.me.pid, w = p && went[p.pid], g = p && gave[p.pid];
+      return '<section class="card person"><div class="cc-row">' + photoBtn(imgSrc(viewSid(), 'char', c.id), 'portrait', c.name) + '<div class="cc-txt"><h3 class="cc-name serif">' + esc(c.name) + '</h3><p class="cc-tag">' + esc(c.tag) + '</p>' +
+        (p ? '<p class="cc-who">' + (me ? '<b>내 캐릭터</b>' : esc(p.name) + '님이 연기해요') + '</p>' : '') + '</div></div><p>' + fmt(c.pub) + '</p>' +
+        (w && w.length ? '<p class="trace"><b>조사한 곳</b> ' + esc(w.join(', ')) + (g ? '<br><b>공개한 단서</b> ' + g + '개' : '') + '</p>' : '') + (me ? '' : memoBox(c.id, '이 사람에 대한 메모 (나만 보여요)')) + '</section>';
+    }).join('') + '<section class="card person"><h3>그 밖의 메모</h3>' + memoBox('_', '떠오른 생각을 적어 두세요 (나만 보여요)') + '</section>';
   }
 
   function logText(e) {
     switch (e.k) {
-      case 'ph': return '<span class="log-ph">' + esc(PN[e.ph]) + '</span>';
-      case 'join': return esc((plOf(e.p) || {}).name || '누군가') + '님 입장';
+      case 'join': return esc((plOf(e.p) || {}).name || '누군가') + '님이 들어왔어요';
       case 'kick': return esc(e.name) + '님이 나갔어요';
-      case 'inv': return '<b>' + esc(whoShort(e.p)) + '</b> — ' + esc((locOf(e.l) || {}).name || '') + ' 조사, 단서 1장 획득';
-      case 'draw': return '<b>' + esc(whoShort(e.p)) + '</b> — 순서 카드 ' + e.v + '번';
-      case 'order': return e.r + '차 조사 순서: ' + (e.order || []).map(function (p) { return esc(whoShort(p)); }).join(' → ');
-      case 'stop': return '<b>' + esc(whoShort(e.p)) + '</b> — 조사 마침' + (e.left ? ' (남은 기회 ' + e.left + '회)' : '');
-      case 'tskip': return '<b>' + esc(whoShort(e.p)) + '</b>의 차례를 넘김';
-      case 'tdone': return e.r + '차 조사 차례 끝';
-      case 'pub': return '<b>' + esc(whoShort(e.p)) + '</b> — 「' + esc(curSc().clues[e.c].title) + '」 공개';
-      case 'show': return '<b>' + esc(whoShort(e.p)) + '</b> → ' + esc(whoShort(e.to)) + ': 단서 하나를 보여줌';
-      case 'give': return '<b>' + esc(whoShort(e.p)) + '</b> → ' + esc(whoShort(e.to)) + ': 단서 하나를 건넴';
+      case 'inv': return nameJ(e.p, '이/가') + ' ' + esc(E.josa((locOf(e.l) || {}).name || '장소', '을/를')) + ' 조사했어요';
+      case 'draw': return nameJ(e.p, '이/가') + ' 순서 카드 ' + e.v + '번을 뽑았어요';
+      case 'order': return '조사 순서: ' + (e.order || []).map(function (p) { return esc(whoShort(p)); }).join(', ');
+      case 'stop': return nameJ(e.p, '이/가') + ' 조사를 마쳤어요' + (e.left ? ' (기회 ' + e.left + '번 남김)' : '');
+      case 'tskip': return '<b>' + esc(whoShort(e.p)) + '</b>의 차례를 넘겼어요';
+      case 'tdone': return '조사 차례가 모두 끝났어요';
+      case 'pub': return nameJ(e.p, '이/가') + ' 단서를 공개했어요<button class="log-c serif" data-act="clue" data-c="' + esc(e.c) + '">' + esc(clueOf(e.c).title) + '</button>';
+      case 'show': return nameJ(e.p, '이/가') + ' <b>' + esc(whoShort(e.to)) + '</b>에게 단서를 보여줬어요';
+      case 'give': return nameJ(e.p, '이/가') + ' <b>' + esc(whoShort(e.to)) + '</b>에게 단서를 건네줬어요';
       default: return '';
     }
   }
 
   function tabLog(v) {
-    var items = v.log.slice().reverse().map(function (e) {
-      var t = logText(e);
-      return t ? '<li class="' + (e.k === 'ph' ? 'ph' : '') + '"><span class="lt">' + clock(e.t) + '</span><span>' + t + '</span></li>' : '';
-    }).join('');
-    return '<section class="card"><h3>기록</h3><p class="muted small">누가 어디를 조사했는지, 누가 무엇을 공개했는지 남아요.</p><ul class="log">' + items + '</ul></section>';
+    var groups = [{ name: '대기실', l: [] }], where = {}, names = [];
+    v.log.forEach(function (e) {
+      if (e.k === 'ph') { groups.push({ name: PN[e.ph], l: [] }); return; }
+      var t = logText(e), n = e.k === 'inv' && (locOf(e.l) || {}).name;
+      if (t) groups[groups.length - 1].l.push('<li class="k-' + e.k + '">' + t + '</li>');
+      if (n) { if (!where[n]) { where[n] = []; names.push(n); } where[n].push(whoShort(e.p)); }
+    });
+    return (names.length ? '<section class="card"><h3>누가 어디를 조사했나</h3><ul class="where">' + names.map(function (n) {
+      return '<li><b>' + esc(n) + '</b><span>' + esc(where[n].filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ')) + '</span></li>';
+    }).join('') + '</ul></section>' : '') +
+      (groups.reverse().map(function (g) { return g.l.length ? '<h3 class="sec">' + esc(g.name) + '</h3><ul class="log">' + g.l.reverse().join('') + '</ul>' : ''; }).join('') || '<p class="empty-msg">아직 기록이 없어요.</p>');
   }
 
   // ---------------------------------------------------------------- dock
+  // 맨 아래 단추 줄: 지금 누를 수 있는 것 하나, 또는 무엇을 기다리는지
   function dockHtml(v) {
-    var sc = SC[v.sid];
-    var skip = (v.players.some(function (p) { return !p.on; }) && reached('brief') && v.phase !== 'end' && !v.skip)
-      ? '<button class="link small" data-act="skip">연결 끊긴 사람 기다리지 않기</button>' : '';
+    if (S.tab !== 'main' && reached('brief')) return '';
+    var sc = SC[v.sid], n = v.players.length, out = '';
+    var gone = v.players.some(function (p) { return !p.on; });
+    var skip = (gone && reached('brief') && v.phase !== 'end' && !v.skip)
+      ? '<button class="btn sm wide" data-act="skip">연결 끊긴 사람 기다리지 않기</button>'
+      : gone && (v.phase === 'prologue' || v.phase === 'select') ? '<p class="dock-note">끊긴 사람이 돌아오면 이어져요. ' + (v.me.host ? '안 돌아오면 메뉴에서 대기실로 돌아가기를 눌러 주세요.' : '안 돌아오면 방장이 대기실로 되돌릴 수 있어요.') + '</p>' : '';
+    var st = function (t) { return '<div class="dock-st">' + t + '</div>'; };
     if (v.phase === 'vote' || v.phase === 'runoff') {
-      return '<div class="dock-in"><div class="dock-note">투표 ' + v.vote.done.length + ' / ' + v.players.length + '명 완료</div>' + skip + '</div>';
+      var d = S.voteDraft, run = v.phase === 'runoff', left = v.players.filter(function (p) { return v.vote.done.indexOf(p.pid) < 0; }).map(function (p) { return p.name; });
+      if (v.vote.mine && !S.voteEdit) out = st('<b>' + v.vote.done.length + '/' + n + '명 투표</b>' + (left.length ? ' ' + esc(left.join(', ')) + '님을 기다려요' : ''));
+      else if (!run && !(d && d.lock)) out = '<button class="btn primary big" data-act="vote-lock"' + (d && d.c ? '' : ' disabled') + '>' + (d && d.c ? esc(E.josa(chOf(d.c).name, '으로/로')) + ' 정하기' : '한 사람을 골라 주세요') + '</button>';
+      else {
+        var miss = run ? (d && d.c ? 0 : 1) : (sc.questions || []).filter(function (q) { return d.a[q.id] == null; }).length;
+        out = '<button class="btn primary big" data-act="vote-submit"' + (miss ? ' disabled' : '') + '>' + (miss ? (run ? '한 사람을 골라 주세요' : '질문 ' + miss + '개가 남았어요') : v.vote.mine ? '다시 투표하기' : '투표하기') + '</button>';
+      }
+      return '<div class="dock-in">' + out + skip + '</div>';
     }
-    if (v.phase === 'end') {
-      return v.me.host ? '<div class="dock-in"><button class="btn ghost wide" data-act="restart">같은 멤버로 새 게임</button></div>' : '';
-    }
-    var n = v.players.filter(function (p) { return p.ready; }).length;
-    var dis = (v.phase === 'lobby' && v.players.length < sc.players) || (v.phase === 'select' && !v.me.cid) ||
-      ((v.phase === 'inv1' || v.phase === 'inv2') && !(v.turn && v.turn.done) && !v.me.ready);
-    var label = v.me.ready ? '준비됨 · 취소' : READY_LABEL[v.phase];
-    return '<div class="dock-in"><div class="ready-row">' +
-      '<button class="ready-n" data-act="who-ready"><span class="rn"><b>' + n + '</b>/' + v.players.length + '</span><span class="rl">준비</span></button>' +
-      '<button class="btn wide ' + (v.me.ready ? 'done' : 'primary') + '" data-act="ready"' + (dis ? ' disabled' : '') + '>' + esc(label) + '</button></div>' +
-      '<div class="dock-note">' + esc(READY_HINT[v.phase] || '') + '</div>' + skip + '</div>';
+    if (v.phase === 'end') return v.me.host ? '<div class="dock-in"><button class="btn big" data-act="restart">같은 사람들과 새 게임</button></div>' : '';
+    var ready = v.players.filter(function (p) { return p.ready; }).length, wait = v.players.filter(function (p) { return !p.ready; });
+    var inv = (v.phase === 'inv1' || v.phase === 'inv2') && !(v.turn && v.turn.done) && !v.me.ready;
+    if (inv || (v.phase === 'select' && !v.me.cid)) return skip ? '<div class="dock-in">' + skip + '</div>' : '';   // 할 일은 화면 위에 적혀 있다
+    if (v.phase === 'lobby' && n < sc.players) return '<div class="dock-in">' + st((sc.players - n) + '명이 더 들어오면 시작해요') + '</div>';
+    return '<div class="dock-in"><div class="ready-row"><button class="ready-n" data-act="who-ready" aria-label="준비한 사람 보기"><b>' + ready + '/' + n + '</b><small>준비</small></button>' +
+      (v.me.ready ? '<button class="btn big done two" data-act="ready"><b>' + ic('check', 22) + '준비했어요</b><small>' + (wait.length ? esc(wait.map(function (p) { return p.name; }).join(', ')) + '님을 기다려요' : '곧 넘어가요') + '</small></button>'
+        : '<button class="btn primary big" data-act="ready">' + esc(READY_LABEL[v.phase]) + '</button>') + '</div>' + skip + '</div>';
   }
 
   // ---------------------------------------------------------------- overlays
@@ -1819,7 +2160,9 @@
     var root = $('#modal-root');
     var wrap = document.createElement('div');
     wrap.className = 'modal ' + (cls || '');
-    wrap.innerHTML = '<div class="modal-bg" data-act="modal-close"></div><div class="sheet-m" role="dialog">' + html + '</div>';
+    // 긴 창도 바로 닫을 수 있게 오른쪽 위에 닫기를 붙인다 (예/아니요를 묻는 창은 빼고)
+    var x = /^<(h3|section)/.test(html) && html.indexOf('data-act="ok"') < 0 ? '<button class="icon-btn m-x" data-act="modal-close" aria-label="닫기">' + ic('x', 26) + '</button>' : '';
+    wrap.innerHTML = '<div class="modal-bg" data-act="modal-close"></div><div class="sheet-m" role="dialog">' + x + html + '</div>';
     root.appendChild(wrap);
     var m = { el: wrap, onOk: null, onTarget: null };
     modals.push(m);
@@ -1830,6 +2173,7 @@
     var m = modals.pop();
     if (!m) return false;
     m.el.classList.remove('in');
+    if (m.clue && S.screen === 'game') setTimeout(render, 0);   // 읽은 단서의 '새 단서' 표시를 지운다
     setTimeout(function () { if (m.el.parentNode) m.el.parentNode.removeChild(m.el); }, 180);
     return true;
   }
@@ -1856,44 +2200,44 @@
     m.onOk = cb;
     setTimeout(function () { var i = $('#m-input'); if (i) i.focus(); }, 50);
   }
-  function chooseTarget(title, cb) {
+  function chooseTarget(title, cb, sub) {
     var v = S.view;
     var list = v.players.filter(function (p) { return p.pid !== v.me.pid; }).map(function (p) {
-      return '<button class="btn wide" data-act="target" data-pid="' + p.pid + '"><span class="serif">' + esc(whoShort(p.pid)) + '</span> <span class="muted small">' + esc(p.name) + '</span></button>';
+      return '<button class="who" data-act="target" data-pid="' + p.pid + '">' + face(p.cid, whoShort(p.pid)) + '<span class="p-b"><b class="serif">' + esc(whoShort(p.pid)) + '</b><small>' + esc(p.name) + '</small></span>' + ic('next', 22) + '</button>';
     }).join('');
-    var m = openModal('<h3>' + esc(title) + '</h3><div class="targets">' + list + '</div><button class="btn ghost wide" data-act="modal-close">취소</button>');
+    var m = openModal('<h3>' + esc(title) + '</h3>' + (sub ? '<p class="muted">' + esc(sub) + '</p>' : '') + '<div class="targets">' + list + '</div><button class="btn ghost wide" data-act="modal-close">취소</button>');
     m.onTarget = cb;
   }
 
+  // ---- 단서 보기: 화면 가득 크게. 목록에서 열면 앞뒤 단서로 바로 넘어간다.
   function openClue(cid, opts) {
     opts = opts || {};
-    var sc = curSc(), c = sc && sc.clues[cid], v = S.view;
-    if (!c || !v) return;
-    var owned = null, pubBy = null, i;
-    for (i = 0; i < v.mine.length; i++) if (v.mine[i].c === cid) owned = v.mine[i];
-    for (i = 0; i < v.pub.length; i++) if (v.pub[i].c === cid) pubBy = v.pub[i].by;
-    var canAct = owned && CLUE_PHASES[v.phase];
-    var status = pubBy ? '공개됨 · ' + whoShort(pubBy) : owned ? '내가 가진 단서 · 비공개' : '다른 사람의 단서';
-    if (opts.fresh && owned && !pubBy) status = '내가 가진 단서 · 아직 나만 알아요';
-    var actions = canAct ? '<div class="clue-actions">' +
-      (!pubBy ? '<button class="btn primary" data-act="pub" data-c="' + cid + '">모두에게 공개</button><button class="btn" data-act="show" data-c="' + cid + '">한 사람에게만 보여주기</button>' : '') +
-      '<button class="btn" data-act="give" data-c="' + cid + '">건네주기</button></div>' : '';
-    openModal('<div class="paper' + (opts.fresh ? ' fresh' : '') + '">' +
-      (opts.note ? '<div class="paper-note">' + esc(opts.note) + '</div>' : '') +
-      '<div class="paper-src">' + esc(clueSource(cid)) + '</div>' +
-      (imgSrc(v.sid, 'clue', cid) ? '<button class="clue-ph" data-act="photo" data-src="' + esc(imgSrc(v.sid, 'clue', cid)) + '" aria-label="사진 크게 보기">' + imgTag(imgSrc(v.sid, 'clue', cid), 'clue-photo', c.title) + '<span class="clue-ph-z">크게 보기</span></button>' : '') +
-      '<h3 class="paper-t serif">' + esc(c.title) + '</h3>' +
-      '<div class="paper-x serif">' + paras(c.text) + '</div><div class="paper-st">' + esc(status) + '</div></div>' +
-      actions + '<div class="row2"><button class="btn ghost" data-act="read-modal">자세히 읽기</button><button class="btn ghost" data-act="modal-close">닫기</button></div>', 'clue-modal');
+    if (!curSc() || !S.view) return;
+    var m = openModal('', 'clue-modal');
+    m.clue = { c: cid, list: opts.list && opts.list.length > 1 ? opts.list : null, fresh: !!opts.fresh, note: opts.note || '' };
+    var box = m.el.querySelector('.sheet-m'), t0 = null;
+    box.addEventListener('touchstart', function (e) { t0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+    box.addEventListener('touchend', function (e) {
+      if (!t0 || !m.clue.list || document.querySelector('.pz')) { t0 = null; return; }
+      var p = e.changedTouches[0], dx = p.clientX - t0.x, dy = p.clientY - t0.y;
+      t0 = null;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2) turnClue(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    drawClue(m, 0);
   }
 
-  function interstitial(text) {
+  // 단계가 바뀔 때 잠깐 뜨는 안내. 누르면 바로 사라진다.
+  function interstitial(text, line, k) {
+    var old = document.querySelector('.inter');
+    if (old) old.parentNode.removeChild(old);
     var el = document.createElement('div');
     el.className = 'inter';
-    el.innerHTML = '<div class="inter-in"><div class="inter-l"></div><div class="inter-t serif">' + esc(text) + '</div><div class="inter-l"></div></div>';
+    el.innerHTML = '<div class="inter-in">' + moonSvg(k == null ? 1 : k, 'xl') + '<div class="inter-t serif">' + esc(text) + '</div>' + (line ? '<p>' + esc(line) + '</p>' : '') + '</div>';
     document.body.appendChild(el);
-    setTimeout(function () { el.classList.add('out'); }, 1250);
-    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1800);
+    function gone() { if (el.parentNode) el.parentNode.removeChild(el); }
+    el.onclick = gone;
+    setTimeout(function () { el.classList.add('out'); }, 1900);
+    setTimeout(gone, 2350);
   }
 
   function toast(msg, ms, onTap) {
@@ -1908,24 +2252,26 @@
 
   function menu() {
     var v = S.view, host = IS_HOST;
-    var items = '<button class="btn wide" data-act="m-rules">게임 방법</button>';
-    if (v && v.players.some(function (p) { return p.pid !== v.me.pid && p.fc; })) items += '<button class="btn wide" data-act="fr-room">함께하는 사람 친구 추가</button>';
-    if (roomCodeNow()) items += '<button class="btn wide" data-act="fr-invite">친구 초대</button>';
+    var it = function (act, icon, label, cls) { return '<button class="mi ' + (cls || '') + '" data-act="' + act + '">' + ic(icon, 24) + '<span>' + label + '</span></button>'; };
+    var items = it('steps', 'main', '진행 순서') + it('m-rules', 'help', '게임 방법') + it('disp', 'zoom', '글자 크기');
+    if (v && v.players.some(function (p) { return p.pid !== v.me.pid && p.fc; })) items += it('fr-room', 'people', '함께하는 사람 친구 추가');
+    if (roomCodeNow() && v && v.phase === 'lobby') items += it('fr-invite', 'people', '친구 초대');
     if (host) {
-      items += '<button class="btn wide" data-act="m-joininfo">' + (WEB ? '초대 링크·QR 보기' : '참가 주소·QR 보기') + '</button>';
-      items += '<button class="btn wide danger" data-act="m-close">방 닫기 (모두 종료)</button>';
-      if (IN_APP) items += '<button class="btn ghost wide" data-act="m-home">잠시 처음 화면으로</button>';
+      items += it('m-joininfo', WEB ? 'link' : 'qr', WEB ? '초대 링크와 QR' : '참가 주소와 QR');
+      if (v && v.phase !== 'lobby') items += it('m-lobby', 'reload', '이번 판 그만하고 대기실로');
+      if (IN_APP) items += it('m-home', 'home', '잠시 처음 화면으로');
+      items += it('m-close', 'x', '방 닫기 (모두 끝나요)', 'red');
     } else {
-      if (IN_APP && !WEB) items += '<button class="btn ghost wide" data-act="m-leave">처음 화면으로 나가기</button>';
-      else items += '<button class="btn ghost wide" data-act="reload">새로고침</button>';
-      if (WEB) items += '<button class="btn ghost wide" data-act="m-webleave">처음 화면으로 나가기</button>';
+      items += it('reload', 'reload', '새로고침');
+      if (WEB) items += it('m-webleave', 'door', '방에서 나가기');
+      else if (IN_APP) items += it('m-leave', 'door', '방에서 나가기');
     }
-    openModal('<h3>메뉴</h3>' + (v ? '<p class="muted small">' + esc(SC[v.sid].players + '인용 「' + SC[v.sid].title + '」') + '</p>' : '') + items +
-      '<button class="btn ghost wide" data-act="modal-close">닫기</button>');
+    openModal('<h3>메뉴</h3>' + (v ? '<p class="muted">' + esc(SC[v.sid].players + '명 사건 「' + SC[v.sid].title + '」') + '</p>' : '') + '<div class="mlist">' + items + '</div><button class="btn wide" data-act="modal-close">닫기</button>');
   }
 
   // ---------------------------------------------------------------- events
   function onClick(e) {
+    keepAwake();
     var el = e.target.closest ? e.target.closest('[data-act]') : null;
     if (!el || el.disabled) return;
     var a = el.getAttribute('data-act'), d = el.dataset, v = S.view, top = modals[modals.length - 1];
@@ -1941,19 +2287,20 @@
       case 'host-online-new': confirmBox('새 인터넷 방을 만들까요?', '진행 중이던 내 방의 기록은 지워져요.', '새 방', function () { lsDel('tn.host'); lsDel('tn.room'); startOnline(); }, true); break;
       case 'host-new': confirmBox('새 방을 만들까요?', '진행 중이던 내 방의 기록은 지워져요.', '새 방', function () { lsDel('tn.host'); lsDel('tn.room'); startHosting(); }, true); break;
       case 'invite': shareInvite(); break;
+      case 'copy-apk': copyText(APK_URL, '주소를 복사했어요. 브라우저에 붙여 넣어 주세요'); break;
       case 'copy-code': copyText(ROOM_CODE, '방 코드를 복사했어요: ' + ROOM_CODE); break;
       case 'm-webleave': closeModal(); confirmBox('처음 화면으로 나갈까요?', '같은 링크로 다시 들어오면 이어서 할 수 있어요.', '나가기', goWebHome); break;
       case 'rescan': S.rooms = {}; S.discovery = 'searching'; render(); if (IN_APP) window.Android.discover(true); break;
       case 'room': goRoom(d.ip, +d.port); break;
       case 'reload': location.reload(); break;
       case 'refresh': render(); break;
-      case 'setup-sid': S.setupSid = d.sid; render(); break;
+      case 'setup-sid': pickSetup(d.sid); break;
       case 'setup-fresh': S.setupFresh = !S.setupFresh; render(); break;
       case 'setup-rand': (function () {
         var n = S.setupCount || (S.setupSid && SC[S.setupSid] ? SC[S.setupSid].players : 3), pl = playedMap();
         var pool = scenariosFor(n).filter(function (sid) { return !pl[sid] && sid !== S.setupSid; });
         if (!pool.length) pool = scenariosFor(n).filter(function (sid) { return sid !== S.setupSid; });
-        if (pool.length) { S.setupSid = pool[Math.floor(Math.random() * pool.length)]; render(); toast('사건을 골랐어요'); }
+        if (pool.length) pickSetup(pool[Math.floor(Math.random() * pool.length)], true);
       })(); break;
       case 'setup-n': S.setupCount = +d.n; if (!S.setupSid || SC[S.setupSid].players !== +d.n) S.setupSid = firstUnplayed(+d.n); render(); break;
       case 'resume': hostResume(); break;
@@ -1964,9 +2311,9 @@
       case 'etab': S.endTab = d.t; render(); break;
       case 'ready': act({ t: 'ready', on: !v.me.ready }); break;
       case 'who-ready':
-        openModal('<h3>준비 현황</h3><ul class="plist">' + v.players.map(function (p) {
-          return '<li><span class="dot ' + (p.on ? 'on' : 'off') + '"></span><span class="pname">' + esc(p.name) + '</span><span class="grow"></span>' + (p.ready ? '<span class="ok">준비 ✓</span>' : '<span class="muted small">대기</span>') + '</li>';
-        }).join('') + '</ul><button class="btn ghost wide" data-act="modal-close">닫기</button>');
+        openModal('<h3>누가 준비했나요?</h3><ul class="plist">' + v.players.map(function (p) {
+          return '<li>' + face(p.cid, p.name, p.on ? 'on' : 'off') + '<span class="p-b"><b class="pname">' + esc(p.name) + '</b><small>' + (p.on ? esc((chOf(p.cid) || {}).name || '') : '연결이 끊겼어요') + '</small></span>' + (p.ready ? '<span class="ok">' + ic('check', 22) + '준비</span>' : '<span class="muted">아직이에요</span>') + '</li>';
+        }).join('') + '</ul><button class="btn wide" data-act="modal-close">닫기</button>');
         break;
       case 'skip':
         confirmBox('기다리지 않고 진행할까요?', '연결이 끊긴 사람은 준비된 것으로 치고 넘어가요. 그 사람이 다시 접속하면 그대로 이어서 할 수 있어요.', '진행', function () { act({ t: 'skip' }); });
@@ -1977,25 +2324,44 @@
       case 'draw': S.flipSlot = Number(d.i); S.flipUntil = Date.now() + 700; vibrate(40); act({ t: 'draw', i: Number(d.i) }); break;
       case 'stopinv': confirmStopInv(); break;
       case 'tskip': act({ t: 'tskip' }); break;
-      case 'clue': openClue(d.c); break;
-      case 'photo': openPhoto(d.src, ''); break;
-      case 'read': readGame(); break;
+      case 'clue': openClue(d.c, { list: d.l ? clueIds(v, d.l) : null }); break;
+      case 'cprev': turnClue(-1); break;
+      case 'cnext': turnClue(1); break;
+      case 'photo': openPhoto(d.src, d.alt); break;
+      case 'read': if (top) closeModal(); if (topClue()) readModal(); else readGame(); break;
+      case 'steps': closeAllModals(); openSteps(); break;
+      case 'disp': if (top && !top.clue) closeAllModals(); openModal(displayHtml(), 'disp-m'); break;
+      case 'fs': lsSet('tn.fs', +d.n); applyFs(); if (top) top.el.querySelector('.sheet-m').innerHTML = displayHtml(); growMemos(); break;
+      case 'jump': {
+        var je = document.getElementById(d.to), jm = $('#g-main'), jb = jm && jm.querySelector('.jump');
+        if (!je || !jm) break;
+        var jy = jm.scrollTop + je.getBoundingClientRect().top - jm.getBoundingClientRect().top - (jb ? jb.offsetHeight : 0) - 10;
+        try { jm.scrollTo({ top: jy, behavior: 'smooth' }); } catch (e3) { jm.scrollTop = jy; }
+        break;
+      }
+      case 'qr': {
+        var jc0 = el.closest('.join-card');
+        S.showQr = !S.showQr;
+        if (jc0 && el.closest('.modal')) jc0.outerHTML = joinPanel(true); else render();
+        break;
+      }
       case 'read-modal': readModal(); break;
       case 'read-page': openReader(d.title || '자세히 읽기', plainText(document.querySelector(d.sel || '#app'))); break;
       case 'pub':
-        confirmBox('모두에게 공개할까요?', '공개한 단서는 되돌릴 수 없어요.', '공개', function () { closeAllModals(); act({ t: 'pub', c: d.c }); });
+        confirmBox('모두에게 공개할까요?', '모두가 이 단서를 볼 수 있게 돼요. 공개한 뒤에는 되돌릴 수 없어요.', '공개하기', function () { closeAllModals(); act({ t: 'pub', c: d.c }); });
         break;
-      case 'show': chooseTarget('누구에게 보여줄까요?', function (pid) { closeAllModals(); act({ t: 'show', c: d.c, to: pid }); toast(whoShort(pid) + '에게 보여줬어요.'); }); break;
+      case 'show': chooseTarget('누구에게 보여줄까요?', function (pid) { closeAllModals(); act({ t: 'show', c: d.c, to: pid }); toast(whoShort(pid) + '에게 보여줬어요.'); }, '그 사람도 내용을 알게 돼요. 단서는 계속 내가 가져요.'); break;
       case 'give': chooseTarget('누구에게 건네줄까요?', function (pid) {
         confirmBox(whoShort(pid) + '에게 건네줄까요?', '건네준 단서는 그 사람의 것이 돼요. 나는 내용을 계속 볼 수 있어요.', '건네주기', function () { closeAllModals(); act({ t: 'give', c: d.c, to: pid }); });
-      }); break;
+      }, '단서가 그 사람의 것이 돼요. 나는 내용을 계속 볼 수 있어요.'); break;
       case 'target': if (top && top.onTarget) top.onTarget(d.pid); break;
       case 'ok': if (top && top.onOk) { var cb = top.onOk; closeModal(); cb(); } break;
       case 'modal-close': closeModal(); break;
       case 'tut-open': openTutorial(); break;
       case 'tut': { var tm = modals[modals.length - 1]; if (tm) { var sh = tm.el.querySelector('.sheet-m'); if (sh) { sh.innerHTML = tutHtml(Math.max(0, Math.min(TUT.length - 1, +d.i || 0))); sh.scrollTop = 0; } } break; }
-      case 'vote-c': S.voteDraft = S.voteDraft || { c: null, a: {} }; S.voteDraft.c = d.c; render(); break;
+      case 'vote-c': S.voteDraft = S.voteDraft || { c: null, a: {} }; if (!S.voteDraft.lock) S.voteDraft.c = d.c; render(); break;
       case 'vote-a': S.voteDraft = S.voteDraft || { c: null, a: {} }; S.voteDraft.a[d.q] = +d.i; render(); break;
+      case 'vote-lock': if (S.voteDraft && S.voteDraft.c) { S.voteDraft.lock = true; lsSet('tn.vlock', { k: v.gid + '|' + v.me.pid, c: S.voteDraft.c }); render(); if ($('#g-main')) $('#g-main').scrollTop = 0; } break;
       case 'vote-edit': S.voteEdit = true; render(); break;
       case 'vote-submit':
         if (!S.voteDraft) break;
@@ -2004,15 +2370,21 @@
         break;
       case 'kick': confirmBox((plOf(d.pid) || {}).name + '님을 내보낼까요?', '', '내보내기', function () { act({ t: 'kick', pid: d.pid }); }, true); break;
       case 'rename': inputBox('새 이름', '다른 사람에게 보일 이름', S.me.name, '바꾸기', function (val) {
-        S.me.name = E.cleanName(val); lsSet('tn.me', S.me); act({ t: 'name', name: val });
+        var nn = E.cleanName(val);
+        if (!nn) { toast('이름을 입력해 주세요.'); return; }
+        S.me.name = nn; lsSet('tn.me', S.me); act({ t: 'name', name: nn });
       }); break;
-      case 'scen':
-        openModal('<h3>사건 바꾸기</h3><p class="muted small">지금 들어온 사람 수보다 적은 인원의 사건은 고를 수 없어요.</p>' + [3, 4, 5].filter(function (c) { return c >= v.players.length; }).map(function (c) {
-          var list = scenariosFor(c);
-          return '<h3 class="sec">' + c + '인용</h3>' + (list.map(function (sid) { return scenCard(sid, 'scen-pick', sid === v.sid); }).join('') || '<p class="muted small">없음</p>');
-        }).join('') + '<button class="btn ghost wide" data-act="modal-close">닫기</button>');
-        break;
+      case 'scen': S.scenN = 0; openModal(scenModal(v), 'scen-m'); break;
+      case 'scen-n': S.scenN = +d.n; if (top) { var sm = top.el.querySelector('.sheet-m'); sm.innerHTML = '<button class="icon-btn m-x" data-act="modal-close" aria-label="닫기">' + ic('x', 26) + '</button>' + scenModal(v); sm.scrollTop = 0; } break;
       case 'scen-pick': closeModal(); act({ t: 'scenario', sid: d.sid }); break;
+      case 'scen-fresh': {
+        var fr0 = scenariosFor(SC[v.sid].players).filter(function (sid) { return !knownBy(sid).length; });
+        if (!fr0.length) { toast('모두가 안 해 본 ' + SC[v.sid].players + '인용 사건이 더는 없어요.'); break; }
+        act({ t: 'scenario', sid: fr0[Math.floor(Math.random() * fr0.length)] });
+        toast('아무도 안 해 본 사건으로 바꿨어요');
+        break;
+      }
+      case 'ver-help': verHelp(); break;
       case 'menu': menu(); break;
       case 'chat': openChat(); break;
       case 'friends': S.screen = 'friends'; render(); friendsBoot(); break;
@@ -2031,15 +2403,22 @@
       case 'inv-join': {
         var jc = validCode(d.code);
         if (!jc) break;
-        if (S.screen === 'game') confirmBox('지금 방에서 나가고 참가할까요?', '진행 중인 게임에서 나가게 돼요.', '참가', function () { closeAllModals(); joinWithCode(jc); });
+        if (S.screen === 'game' || IS_HOST) confirmBox('지금 방에서 나가고 참가할까요?', IS_HOST ? '내가 연 방은 멈춰요. 처음 화면에서 다시 이어서 진행할 수 있어요.' : '진행 중인 게임에서 나가게 돼요.', '참가', function () {
+          closeAllModals();
+          if (IS_HOST) hostSaveNow();
+          S.stopped = true;
+          if (ws) { ws.__dead = true; try { ws.close(); } catch (e2) { /* ignore */ } }
+          setTimeout(function () { webGo(webUrl('', 'join=' + jc)); if (WEB && !IN_APP && !IS_HOST) location.reload(); }, 150);
+        });
         else { closeAllModals(); joinWithCode(jc); }
         break;
       }
       case 'chat-send': chatSend(); break;
       case 'm-rules': closeModal(); openModal('<h3>게임 방법</h3>' + rulesHtml() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
       case 'm-joininfo': closeModal(); openModal(joinPanel() + '<button class="btn ghost wide" data-act="modal-close">닫기</button>'); break;
+      case 'm-lobby': closeModal(); confirmBox('이번 판을 그만하고 대기실로 갈까요?', '지금까지의 진행은 지워져요. 모두 방에 남아 있고, 사건을 다시 고를 수 있어요.', '대기실로', hostRestart, true); break;
       case 'm-close': closeModal(); confirmBox('방을 닫을까요?', '모든 사람의 게임이 끝나고, 진행 기록도 지워져요.', '방 닫기', hostCloseRoom, true); break;
-      case 'm-home': closeModal(); confirmBox('처음 화면으로 갈까요?', WEB ? '처음 화면의 "진행 중인 인터넷 방으로 돌아가기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.' : '방은 열린 채로 있어요. 다시 "방 만들기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.', '이동', function () { hostSaveNow(); if (WEB) goWebHome(); else window.Android.goHome(); }); break;
+      case 'm-home': closeModal(); confirmBox('처음 화면으로 갈까요?', WEB ? '처음 화면에서 "하던 방으로 돌아가기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.' : '방은 열린 채로 있어요. 다시 "같은 와이파이로 방 만들기"를 누르면 이어서 진행해요. 그동안 다른 사람들은 기다려야 해요.', '이동', function () { hostSaveNow(); if (WEB) goWebHome(); else window.Android.goHome(); }); break;
       case 'm-leave': closeModal(); confirmBox('처음 화면으로 나갈까요?', '다시 같은 방에 들어오면 이어서 할 수 있어요.', '나가기', function () { window.Android.goHome(); }); break;
       case 'restart': confirmBox('같은 멤버로 새 게임을 할까요?', '대기실로 돌아가서 사건을 다시 고를 수 있어요.', '새 게임', hostRestart); break;
       default: break;
@@ -2068,7 +2447,7 @@
       lsSet('tn.me', S.me);
       S.screen = 'connecting';
       render();
-      if (!wsSend({ t: 'hello', token: S.me.token, name: n })) ensureConnected();
+      if (!wsSend({ t: 'hello', token: S.me.token, name: n, v: APP_VER, dv: DATA_VER })) ensureConnected();
     } else if (kind === 'modal-input') {
       var top = modals[modals.length - 1], val = ($('#m-input') || {}).value;
       if (top && top.onOk) { var cb = top.onOk; closeModal(); cb(val); }
@@ -2076,9 +2455,8 @@
   }
 
   function onBack() {
+    if (closePhoto()) return true;
     if (closeReader()) return true;
-    var pz = document.querySelector('.photo-zoom');
-    if (pz) { pz.parentNode.removeChild(pz); return true; }
     if (modals.length) { closeModal(); return true; }
     if (!NET || (WEB && !IS_HOST && !JOIN_CODE)) {
       if (S.screen !== 'home') {
@@ -2090,6 +2468,7 @@
       return false;
     }
     if (S.screen === 'game') { menu(); return true; }
+    if (WEB && IN_APP) { goWebHome(); return true; }   // 앱의 인터넷 방: 연결 중·이름 입력에서 뒤로 = 처음 화면
     return false;
   }
 
@@ -2119,6 +2498,15 @@
 
   // ---------------------------------------------------------------- boot
   window.__tnBack = onBack;
+  applyFs();
+  if (WEB && !IN_APP && (IS_HOST || JOIN_CODE)) {
+    var guard = function () { try { history.pushState({ tn: 1 }, ''); } catch (e) { /* ignore */ } };
+    guard();
+    window.addEventListener('popstate', function () {
+      if (S.stopped || S.leaving) return;
+      if (onBack()) guard(); else { S.leaving = true; history.back(); }
+    });
+  }
   window.__tnResume = function () {
     if (!NET && S.screen === 'join' && IN_APP) window.Android.discover(true);
     ensureConnected();
@@ -2128,7 +2516,16 @@
     if (e.target && e.target.id === 'chat-in' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); chatSend(); }
   });
   document.addEventListener('input', function (e) {
+    var memo = e.target && e.target.getAttribute && e.target.getAttribute('data-memo');
+    if (memo) { memoSet(memo, e.target.value); e.target.style.height = 'auto'; e.target.style.height = Math.min(e.target.scrollHeight + 2, 400) + 'px'; }
+    if (e.target && e.target.id === 'hname') S.nameDraft = e.target.value;
     if (e.target && e.target.id === 'chat-in') { e.target.style.height = ''; e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px'; }
+  });
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-memo') && S.screen === 'game') setTimeout(render, 0); });
+  document.addEventListener('keydown', function (e) {   // 컴퓨터: Esc로 닫기, 화살표로 단서 넘기기
+    var tag = e.target && e.target.tagName;
+    if (e.key === 'Escape' && (document.querySelector('.pz, .reader') || modals.length)) { e.preventDefault(); onBack(); return; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && topClue() && !document.querySelector('.pz, .reader') && tag !== 'INPUT' && tag !== 'TEXTAREA') turnClue(e.key === 'ArrowRight' ? 1 : -1);
   });
   document.addEventListener('submit', onSubmit, true);
   setInterval(tick, 1000);

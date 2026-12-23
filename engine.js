@@ -80,6 +80,8 @@
     load: function (state) {
       if (!state || !state.sid || !this.all[state.sid] || !Array.isArray(state.players)) return false;
       this.s = state;
+      // 순서 카드가 없던 예전 판에서 조사 중에 저장된 게임: 카드 뽑기부터 다시 시작한다
+      if (INV_PHASES[state.phase] && !state.draw) this.startDraw(this.round());
       return true;
     },
 
@@ -167,6 +169,7 @@
         case 'vote': return this.vote(p, m);
         case 'chat': return this.chat(p, m.x, m.to);
         case 'fcode': return this.setFriendCode(p, m.code);
+        case 'played': return this.setPlayed(p, m.l);
         default: return { err: '알 수 없는 요청이에요.' };
       }
     },
@@ -198,6 +201,13 @@
       p.fc = code;
       return { ok: true };
     },
+    // Which cases this player already knows (from their own device), so the room can avoid repeating one.
+    setPlayed: function (p, list) {
+      var all = this.all;
+      p.pl = (Array.isArray(list) ? list : []).filter(function (x) { return typeof x === 'string' && all.hasOwnProperty(x); }).slice(0, 300);
+      return { ok: true };
+    },
+    knows: function (p, sid) { return !!(p.pl && p.pl.indexOf(sid) >= 0); },
     chatFor: function (pid) {
       var list = (this.s.chat || []).filter(function (c) { return !c.to || c.to === pid || c.f === pid; });
       return list.slice(-CHAT_VIEW);
@@ -634,6 +644,8 @@
       var locs = sc.locs.map(function (l) {
         var avail = l.clues.filter(function (c) { return (sc.clues[c].round || 1) <= round; });
         var left = avail.filter(function (c) { return !s.clues[c]; }).length;
+        // A personal room only says whether something is left. The exact number used to give the culprit away.
+        if (l.owner) return { id: l.id, left: left ? 1 : 0, n: avail.length ? 1 : 0, few: 1 };
         return { id: l.id, left: left, n: avail.length };
       });
       var mine = [], seen = [], pub = [];
@@ -657,8 +669,12 @@
         t: 'view', gid: s.gid, sid: s.sid, phase: s.phase, seq: s.seq, t0: s.t0, now: this.now(),
         dur: this.durationMin(s.phase),
         me: { pid: pid, cid: p ? p.cid : null, ready: p ? p.ready : false, picks: s.picks[pid] || 0, host: !!(p && p.host), name: p ? p.name : '' },
-        players: s.players.map(function (q) { return { pid: q.pid, name: q.name, cid: q.cid, ready: q.ready, on: q.on, host: !!q.host, fc: q.fc || null }; }),
-        feat: ['chat', 'fc'],
+        players: s.players.map(function (q) {
+          var o = { pid: q.pid, name: q.name, cid: q.cid, ready: q.ready, on: q.on, host: !!q.host, fc: q.fc || null };
+          if (s.phase === 'lobby') { if (self.knows(q, s.sid)) o.kn = 1; if (q.old) o.old = 1; }
+          return o;
+        }),
+        feat: ['chat', 'fc', 'played'],
         locs: locs, mine: mine, seen: seen, pub: pub, log: s.log.slice(-150), skip: s.skip, chat: this.chatFor(pid),
         canAdvance: this.canAdvance(), vote: vote, draw: this.drawView(pid), turn: this.turnView(),
         result: (s.phase === 'result' || s.phase === 'end') ? s.result : null
@@ -829,7 +845,7 @@
   }
 
   return {
-    Engine: Engine, PHASES: PHASES, PHASE_NAME: PHASE_NAME, phaseIndex: phaseIndex,
+    VERSION: '2.0', Engine: Engine, PHASES: PHASES, PHASE_NAME: PHASE_NAME, phaseIndex: phaseIndex,
     josa: josa, cleanName: cleanName, randId: randId, validateScenario: validateScenario
   };
 });
